@@ -1,0 +1,72 @@
+{
+  "conversation_id": "c-example",
+  "answer": "ارتفعت الإيرادات بنسبة 20%.",
+  "route": "sql_agent",
+  "agents": [
+    "supervisor",
+    "sql_agent",
+    "analyst_agent",
+    "reporter_agent"
+  ],
+  "table": {
+    "columns": [
+      "period",
+      "revenue"
+    ],
+    "rows": [
+      [
+        "يناير",
+        100000
+      ],
+      [
+        "فبراير",
+        120000
+      ]
+    ],
+    "truncated": false
+  },
+  "citations": [],
+  "result_status": "success",
+  "analysis": {
+    "summary": "ارتفعت الإيرادات بين الفترتين.",
+    "coverage": "complete_for_query",
+    "metrics": [
+      {
+        "id": "growth",
+        "label": "نسبة التغير",
+        "value": "20",
+        "unit": "%",
+        "operation": "percent_change",
+        "scope": "يناير–فبراير",
+        "status": "computed"
+      }
+    ],
+    "charts": [
+      {
+        "id": "chart-revenue",
+        "type": "bar",
+        "title": "الإيرادات",
+        "x_label": "الفترة",
+        "y_label": "الإيرادات",
+        "unit": "YER",
+        "categories": [
+          "يناير",
+          "فبراير"
+        ],
+        "series": [
+          {
+            "name": "الإيرادات",
+            "values": [
+              100000,
+              120000
+            ]
+          }
+        ]
+      }
+    ],
+    "outliers": []
+  },
+  "report": null,
+  "warnings": [],
+  "result_id": null
+}

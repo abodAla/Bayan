@@ -3,9 +3,20 @@
 import datetime
 import decimal
 import uuid
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.schemas.analytics import (
+    AnalysisPayload,
+    ChartPayload,
+    ContractModel,
+    MetricItem,
+    ResultStatus,
+    Text,
+    WarningItem,
+    ensure_unique_ids,
+)
 
 
 class ChatTurn(BaseModel):
@@ -132,7 +143,51 @@ class TablePayload(BaseModel):
         return cls(columns=columns, rows=rows, truncated=display_truncated)
 
 
-class ChatResponse(BaseModel):
+class ReportSection(ContractModel):
+    title: Text
+    text: Text
+
+
+class ReportPayload(ContractModel):
+    report_id: Text | None = None
+    title: Text
+    summary: Text
+    period: Text | None = None
+    sections: list[ReportSection] = Field(default_factory=list)
+    metrics: list[MetricItem] = Field(default_factory=list)
+    tables: list[TablePayload] = Field(default_factory=list)
+    charts: list[ChartPayload] = Field(default_factory=list)
+    citations: list[CitationItem] = Field(default_factory=list)
+    warnings: list[WarningItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_ids(self) -> Self:
+        ensure_unique_ids(self.metrics)
+        ensure_unique_ids(self.charts)
+        return self
+
+
+class ResultFields(BaseModel):
+    """Additive Sprint 3 fields shared by REST and SSE.
+
+    None means the legacy execution path did not yet produce a status.
+    The new orchestrator will explicitly classify completed results.
+    """
+
+    result_status: ResultStatus | None = None
+    analysis: AnalysisPayload | None = None
+    report: ReportPayload | None = None
+    warnings: list[WarningItem] = Field(default_factory=list)
+    result_id: Text | None = None
+
+    @model_validator(mode="after")
+    def validate_partial_result(self) -> Self:
+        if self.result_status == "partial" and not self.warnings:
+            raise ValueError("Partial results require a warning")
+        return self
+
+
+class ChatResponse(ResultFields):
     """استجابة المحادثة النهائية."""
 
     conversation_id: str

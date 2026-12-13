@@ -27,7 +27,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.schemas.chat import CitationItem, TablePayload
+from app.schemas.chat import CitationItem, ResultFields, TablePayload
 
 # ---------------------------------------------------------------------------
 # حمولات الأحداث (Payloads) — كل نوع حدث له نموذج Pydantic موثّق
@@ -56,7 +56,7 @@ class AgentEndPayload(BaseModel):
     )
 
 
-class FinalPayload(BaseModel):
+class FinalPayload(ResultFields):
     """الإجابة النهائية — آخر حدث في التدفق الناجح."""
 
     conversation_id: str
