@@ -27,7 +27,9 @@ def test_shared_rest_sse_fixture():
     rest = ChatResponse(question="قارن الإيرادات", **rest_data)
     frame = sse_event("final", final)
     decoded = json.loads(frame.split("data: ", 1)[1])
-    for key in ("table", "citations", "analysis", "report", "warnings", "result_status", "result_id"):
+    for key in (
+        "table", "citations", "analysis", "report", "warnings", "result_status", "result_id"
+    ):
         assert decoded[key] == rest.model_dump(mode="json")[key]
     assert decoded["analysis"]["metrics"][0]["value"] == "20"
 

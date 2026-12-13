@@ -19,7 +19,9 @@ Intent = Literal[
     "report", "followup", "clarification", "refusal",
 ]
 OutputFormat = Literal["chat", "pdf", "xlsx", "csv"]
-ColumnKind = Literal["number", "decimal", "date", "datetime", "category", "text", "boolean", "unknown"]
+ColumnKind = Literal[
+    "number", "decimal", "date", "datetime", "category", "text", "boolean", "unknown"
+]
 
 
 def _nonblank(value: object) -> bool:
