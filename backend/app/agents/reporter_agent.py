@@ -14,6 +14,7 @@ from app.agents.state import AgentState
 from app.core.config import get_settings
 from app.core.logging import logger
 from app.llm.provider import get_llm
+from app.schemas.analytics import WarningItem
 from app.services.agent_instructions.service import effective_instructions
 
 REPORTER_AGENT_NAME = "reporter_agent"
@@ -47,6 +48,16 @@ def _deterministic_synthesis(state: AgentState) -> tuple[str, str]:
             "نقل اعتذار منضبط عن نقص البيانات/المراجع دون اختراع",
         )
 
+    # A skipped SQL step cannot be presented as a completed hybrid answer.
+    sql_ran = any(
+        entry.get("agent") == "sql_agent" for entry in state.get("agent_trace", [])
+    )
+    if "sql_agent" in plan and "rag_agent" in plan and not sql_ran:
+        message = "لم يُنفذ الاستعلام لأن المعيار اللائحي الموثق غير كافٍ."
+        if error:
+            message = "لم يُنفذ الاستعلام لتعذر استرجاع المعيار اللائحي الموثق."
+        return f"{prior_answer}\n\n{message}".strip(), "إيقاف المسار الهجين عند نقص الدليل"
+
     # 2) المسار الهجين (RAG + SQL): دمج المعيار اللائحي مع نتيجة البيانات
     if citations and (results or "sql_agent" in plan):
         sources_text = _summarize_citations(citations)
@@ -60,6 +71,8 @@ def _deterministic_synthesis(state: AgentState) -> tuple[str, str]:
             else:
                 parts.append(f"تم استخراج {count} نتيجة مطابقة من قاعدة البيانات.")
         elif prior_answer:
+            parts.append(prior_answer)
+        if state.get("result_status") == "partial" and prior_answer and results:
             parts.append(prior_answer)
         if sources_text:
             parts.append(f"المصدر المعتمد: {sources_text}.")
@@ -134,7 +147,16 @@ def reporter_agent_node(state: AgentState) -> dict:
     final_answer = fallback_answer
 
     has_substance = bool(state.get("query_results") or state.get("citations"))
-    if get_settings().llm_provider.strip().lower() != "mock" and has_substance:
+    plan = state.get("route_plan") or []
+    sql_ran = any(
+        entry.get("agent") == "sql_agent" for entry in state.get("agent_trace", [])
+    )
+    missing_policy = "rag_agent" in plan and "sql_agent" in plan and not sql_ran
+    incomplete = bool(state.get("error") or state.get("result_status") == "partial")
+    if (
+        get_settings().llm_provider.strip().lower() != "mock"
+        and has_substance and not missing_policy and not incomplete
+    ):
         try:
             final_answer = _llm_synthesis(state, fallback_answer)
         except Exception as exc:  # noqa: BLE001 — ارتداد آمن للصياغة الحتمية
@@ -144,7 +166,19 @@ def reporter_agent_node(state: AgentState) -> dict:
             )
             final_answer = fallback_answer
 
+    update = {}
+    if missing_policy:
+        update["result_status"] = (
+            "partial" if state.get("citations")
+            else "failed" if state.get("error") else "empty"
+        )
+        if update["result_status"] == "partial":
+            update["warnings"] = [WarningItem(
+                code="missing_policy_evidence",
+                message="توقف الاستعلام لأن المعيار اللائحي اللازم غير كافٍ.",
+            )]
     return {
+        **update,
         "answer": final_answer,
         "agent_trace": [
             {

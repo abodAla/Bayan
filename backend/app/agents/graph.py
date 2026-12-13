@@ -1,12 +1,12 @@
-"""بناء مخطط LangGraph — سلسلة وكلاء بيان الكاملة (Sprint 2).
+"""بناء مخطط LangGraph — مسارات Sprint 3 مع الحفاظ على مسارات Sprint 2.
 
 الهيكل:
     START → supervisor → (توجيه شرطي)
                           ├── refusal       → END
                           ├── supervisor    → END (إجابة مباشرة عن استشارة عامة)
-                          ├── sql_agent     ──► reporter_agent (أو END)
+                          ├── sql_agent     ──► analyst_agent? ──► reporter_agent
                           ├── rag_agent     ──► sql_agent (هجين) أو reporter_agent (أو END)
-                          ├── analyst_agent → END (Sprint 3)
+                          ├── analyst_agent → reporter_agent (أو END)
                           └── reporter_agent→ END
 """
 
@@ -31,7 +31,9 @@ def route_after_rag(state: AgentState) -> str:
     plan = state.get("route_plan") or []
     # المسار الهجين: الانتقال إلى sql_agent فقط إذا وُجدت أدلة/معيار مستخرج
     if "sql_agent" in plan:
-        has_grounding = bool(state.get("citations") or state.get("policy_context"))
+        has_grounding = bool(
+            state.get("citations") and (state.get("policy_context") or "").strip()
+        )
         if has_grounding and not state.get("error"):
             return "sql_agent"
     if "reporter_agent" in plan:
@@ -42,9 +44,16 @@ def route_after_rag(state: AgentState) -> str:
 def route_after_sql(state: AgentState) -> str:
     """تحديد الخطوة التالية بعد وكيل SQL وفق route_plan."""
     plan = state.get("route_plan") or []
+    if "analyst_agent" in plan and state.get("query_results") and not state.get("error"):
+        return "analyst_agent"
     if "reporter_agent" in plan:
         return "reporter_agent"
     return END
+
+
+def route_after_analyst(state: AgentState) -> str:
+    """Only the planned terminal reporter may follow analysis."""
+    return "reporter_agent" if "reporter_agent" in (state.get("route_plan") or []) else END
 
 
 def build_graph():
@@ -88,13 +97,16 @@ def build_graph():
         "sql_agent",
         route_after_sql,
         {
+            "analyst_agent": "analyst_agent",
             "reporter_agent": "reporter_agent",
             END: END,
         },
     )
 
     graph.add_edge("refusal", END)
-    graph.add_edge("analyst_agent", END)
+    graph.add_conditional_edges(
+        "analyst_agent", route_after_analyst, {"reporter_agent": "reporter_agent", END: END}
+    )
     graph.add_edge("reporter_agent", END)
 
     return graph.compile()
