@@ -13,8 +13,10 @@ from typing import Any, Literal
 import sqlglot
 from sqlglot import exp
 
+from app.agents.comparison_engine import MeasureSeries, compare_dataset
 from app.agents.contracts import DatasetMeta
 from app.agents.intent_rules import normalize_intent
+from app.agents.numeric_precision import decimal_text
 from app.schemas.analytics import (
     AnalysisPayload,
     Coverage,
@@ -31,7 +33,6 @@ MAX_MEASURES = 12
 MAX_SUMMARY_MEASURES = 6
 MAX_INPUT_DIGITS = 80
 MAX_INPUT_EXPONENT = 100
-DERIVED_PRECISION = 28
 
 AggregationMode = Literal["raw", "additive", "nonadditive", "unknown"]
 
@@ -57,8 +58,6 @@ _ADDITIVE = re.compile(
 )
 _COMPARE = re.compile(r"قارن|مقارن[هة]|فرق|فارق")
 _DEFERRED = (
-    (re.compile(r"اتجاه|تطور|نمو|نسبة\s+التغير|نسبة\s+النمو|trend"),
-     "trend_pending", "تحليل الاتجاه والزمن يحتاج ترتيبًا زمنيًا موثوقًا وسيُستكمل منفصلًا."),
     (re.compile(r"شذوذ|شاذ[هة]|outlier"),
      "outlier_pending", "كشف القيم الشاذة ليس جزءًا من الإحصاء الوصفي الحالي."),
     (re.compile(r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني"),
@@ -67,8 +66,6 @@ _DEFERRED = (
      "association_pending", "لم يُحسب الارتباط أو الانحدار في هذه المرحلة."),
     (re.compile(r"لماذا|السبب|اسباب|تنبؤ|توقع"),
      "inference_pending", "الإحصاء الوصفي لا يثبت السببية ولا يقدم تنبؤات."),
-    (re.compile(r"نسبة\s+مساهمة|حصة\s+كل|نسبة\s+كل|النسب\s+المئوية"),
-     "ratio_pending", "تحتاج النسبة إلى بسط ومقام محددين؛ لم يُفترض أي مقام."),
 )
 
 
@@ -109,19 +106,6 @@ def _decimal_value(value: object) -> Decimal | None:
         return number
     except (ArithmeticError, ValueError, TypeError):
         return None
-
-
-def decimal_text(value: Decimal, *, derived: bool = False) -> str:
-    """Canonical base-10 string; never exponential notation or negative zero."""
-    if derived:
-        with localcontext() as ctx:
-            ctx.prec = DERIVED_PRECISION
-            ctx.rounding = ROUND_HALF_EVEN
-            value = +value
-    if not value:
-        return "0"
-    result = format(value, "f")
-    return result.rstrip("0").rstrip(".") if "." in result else result
 
 
 def _sql_modes(sql: str) -> dict[str, AggregationMode]:
@@ -328,6 +312,7 @@ def describe_dataset(
     normalized_question = normalize_intent(question)
     comparison_requested = bool(_COMPARE.search(normalized_question))
     parts: list[str] = []
+    series: list[MeasureSeries] = []
     processed = 0
     for index, name in enumerate(names, start=1):
         column = columns.get(name)
@@ -421,6 +406,12 @@ def describe_dataset(
             allow_mean=allow_mean, allow_sum=allow_sum,
         )
         metrics.extend(computed)
+        if allow_mean:
+            series.append(MeasureSeries(
+                index=index, column=name, label=label, unit=unit,
+                values=tuple(values) if valid == n else (),
+                additive=mode == "additive" and allow_sum,
+            ))
         if valid and len(parts) < MAX_SUMMARY_MEASURES:
             lookup = {m.operation: m.value for m in computed}
             details = [
@@ -438,6 +429,14 @@ def describe_dataset(
     if not any(m.operation in ("min", "max") and m.status == "computed" for m in metrics):
         warn("no_numeric_measures", "لا توجد قياسات رقمية صالحة للتحليل في الصفوف المسترجعة.")
 
+    comparisons = compare_dataset(
+        rows, series, question=question, metadata=meta,
+        coverage=coverage, sql_query=sql_query,
+    )
+    metrics.extend(comparisons.metrics)
+    for warning in comparisons.warnings:
+        warn(warning.code, warning.message)
+
     for pattern, code, message in _DEFERRED:
         if pattern.search(normalized_question):
             warn(code, message)
@@ -449,6 +448,8 @@ def describe_dataset(
             summary += "\nتوجد تفاصيل إضافية في المؤشرات المنظمة."
     else:
         summary = header + "\nلم تتوفر قياسات رقمية يمكن تحليلها."
+    if comparisons.summary:
+        summary += "\n" + "\n".join(comparisons.summary)
     if coverage != "complete_for_query":
         summary += "\nالنتائج مقصورة على الصفوف المتاحة ولا يجوز تعميمها."
     if warnings:

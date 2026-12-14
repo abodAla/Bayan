@@ -218,7 +218,7 @@ def test_overlarge_decimal_is_rejected_without_overflow():
 def test_trend_and_causal_requests_are_explicitly_incomplete():
     result = _describe([10, 20], question="لماذا تطورت الإيرادات؟")
     assert result.status == "partial"
-    assert {"trend_pending", "inference_pending"} <= _codes(result)
+    assert {"temporal_dimension_missing", "inference_pending"} <= _codes(result)
     assert result.analysis.charts == []
     assert result.analysis.outliers == []
 

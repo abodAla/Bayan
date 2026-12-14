@@ -55,7 +55,8 @@ _POLICY_DATA = re.compile(
 _ANALYSIS = re.compile(
     r"قارن|مقارن[هة]|تحليل|حلل|اتجاه|تطور|تغير|شذوذ|قيم\s+شاذة|"
     r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني|توزيع\s+احصائي|"
-    r"لماذا|السبب|نمو\s+|نسبة\s+التغير|correlation|trend|outlier"
+    r"لماذا|السبب|نمو\s+|نسبة\s+التغير|نسبة\s+مساهمة|حصة\s+كل|"
+    r"نسبة\s+كل|النسب\s+المئوية|correlation|trend|outlier"
 )
 _REPORT = re.compile(r"تقرير|ملخص\s+شامل|صيغة\s+رسمية|(?:صدّر|صدر|تصدير)")
 _AMBIGUOUS = re.compile(
