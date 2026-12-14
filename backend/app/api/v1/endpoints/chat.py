@@ -8,10 +8,12 @@ import uuid
 
 from fastapi import APIRouter, Request
 
+from app.agents.execution_plan import MAX_GRAPH_STEPS
 from app.agents.graph import bayan_graph
+from app.agents.result_projection import project_chat_result
 from app.core.config import get_settings
 from app.core.logging import logger
-from app.schemas.chat import ChatRequest, ChatResponse, CitationItem, TablePayload
+from app.schemas.chat import ChatRequest, ChatResponse
 
 router = APIRouter()
 
@@ -22,21 +24,12 @@ def _resolve_tenant_id(http_request: Request) -> str:
     return tenant_id or get_settings().catalog_tenant_id
 
 
-def _normalize_citations(raw: list | None) -> list[CitationItem]:
-    if not raw:
-        return []
-    return [
-        item if isinstance(item, CitationItem) else CitationItem.model_validate(item)
-        for item in raw
-    ]
-
-
 @router.post("/chat", response_model=ChatResponse)
 def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
     """معالجة سؤال عربي عبر سلسلة الوكلاء وإرجاع الإجابة."""
     conversation_id = request.conversation_id or str(uuid.uuid4())
     tenant_id = _resolve_tenant_id(http_request)
-    logger.info("سؤال وارد [%s]: %s", conversation_id[:8], request.question)
+    logger.info("طلب محادثة وارد [%s]", conversation_id[:8])
 
     state = bayan_graph.invoke(
         {
@@ -46,16 +39,9 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
             "tenant_id": tenant_id,
             "agent_trace": [],
             "citations": [],
-        }
+        },
+        config={"recursion_limit": MAX_GRAPH_STEPS},
     )
-
-    results = state.get("query_results") or []
-    table = (
-        TablePayload.from_results(results, truncated=bool(state.get("rows_truncated")))
-        if results
-        else None
-    )
-    citations = _normalize_citations(state.get("citations"))
 
     return ChatResponse(
         conversation_id=conversation_id,
@@ -63,6 +49,5 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
         answer=state.get("answer", ""),
         route=state.get("route", ""),
         agent_trace=state.get("agent_trace", []),
-        table=table,
-        citations=citations,
+        **project_chat_result(state),
     )

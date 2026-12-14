@@ -7,6 +7,10 @@
 import operator
 from typing import Annotated, Any, TypedDict
 
+from app.agents.contracts import AuthorizationContext, DatasetMeta, Intent, OutputFormat
+from app.schemas.analytics import AnalysisPayload, ResultStatus, WarningItem
+from app.schemas.chat import ReportPayload
+
 
 class AgentState(TypedDict, total=False):
     """الحالة المشتركة التي تنتقل بين عقد المخطط.
@@ -49,6 +53,20 @@ class AgentState(TypedDict, total=False):
     answer: str
     agent_trace: Annotated[list[dict[str, Any]], operator.add]
     error: str
+
+    # Optional Sprint 3 contracts (ADR-009 proposal). No new routing is activated here.
+    # authorization_context is server-only; never serialize or checkpoint it.
+    authorization_context: AuthorizationContext
+    request_id: str
+    resolved_question: str  # user-wording context for a fresh retrieval, not stored facts
+    intent: Intent
+    output_format: OutputFormat
+    data_metadata: DatasetMeta
+    analysis: AnalysisPayload | None
+    report: ReportPayload | None
+    warnings: Annotated[list[WarningItem], operator.add]
+    result_status: ResultStatus
+    result_id: str
 
 
 # ملاحظة العقد: عناصر agent_trace تتبع بنية AgentTraceEntry في app/schemas/chat.py

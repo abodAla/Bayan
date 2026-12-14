@@ -215,3 +215,41 @@ def test_tenant_identity_normalizes_nfc_and_whitespace():
     assert validate_tenant_id("Cafe\u0301") == "Café"
     assert validate_tenant_id("جامعة\u00a0صنعاء") == "جامعة صنعاء"
     assert validate_tenant_id(" A ") == "A"
+
+
+
+def test_document_id_grants_filter_before_top_k(tmp_path, pg_dsn, pg_repository):
+    write_policy(
+        tmp_path, name="a.txt", tenant=TENANT_A, title="Allowed",
+        body="المادة الأولى: إجراءات الإجازات السنوية للموظفين.",
+    )
+    write_policy(
+        tmp_path, name="b.txt", tenant=TENANT_A, title="Not allowed",
+        body="المادة الثانية: الرسوم الدراسية ومواعيد دفع المستحقات.",
+    )
+    write_policy(
+        tmp_path, name="c.txt", tenant=TENANT_B, title="Other tenant",
+        body=SHARED_CONTENT,
+    )
+    pipeline = make_pipeline(pg_dsn, pg_repository)
+    pipeline.sync_directory(tmp_path)
+    scope_a = TenantScope.public_only(TENANT_A)
+    scope_b = TenantScope.public_only(TENANT_B)
+    vector = pipeline.embedder.embed(["الرسوم الدراسية ومواعيد دفع المستحقات"])[0]
+    candidates = pipeline.index.search(scope_a, vector, top_k=10)
+    assert len({hit.payload["document_id"] for hit in candidates}) == 2
+    # Grant only the document that is not the highest-ranked unrestricted hit.
+    first = candidates[0].payload["document_id"]
+    other = next(hit.payload["document_id"] for hit in candidates
+                 if hit.payload["document_id"] != first)
+    granted = pipeline.index.search(
+        scope_a, vector, top_k=1, allowed_document_ids=frozenset({other}),
+    )
+    assert len(granted) == 1 and granted[0].payload["document_id"] == other
+    cross_tenant = pipeline.index.search(scope_b, vector, top_k=1)[0].payload["document_id"]
+    assert not pipeline.index.search(
+        scope_a, vector, top_k=1, allowed_document_ids=frozenset({cross_tenant}),
+    )
+    assert not pipeline.index.search(
+        scope_a, vector, top_k=1, allowed_document_ids=frozenset(),
+    )

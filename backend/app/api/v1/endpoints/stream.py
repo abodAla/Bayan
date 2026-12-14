@@ -14,18 +14,15 @@ from collections.abc import Iterator
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
+from app.agents.execution_plan import MAX_GRAPH_STEPS
 from app.agents.graph import bayan_graph
-from app.api.v1.endpoints.chat import ChatRequest, _normalize_citations, _resolve_tenant_id
+from app.agents.result_projection import accumulate_public_update, project_chat_result
+from app.api.v1.endpoints.chat import ChatRequest, _resolve_tenant_id
 from app.core.config import get_settings
 from app.core.events import AgentEndPayload, ErrorPayload, FinalPayload, MetaPayload, sse_event
 from app.core.logging import logger
-from app.schemas.chat import TablePayload
 
 router = APIRouter()
-
-# ميزانية خطوات لكل طلب — تمنع دوران المخطط اللانهائي
-_RECURSION_LIMIT = 10
-
 
 def _node_payload(node_name: str, node_state: dict) -> AgentEndPayload:
     """تحويل حالة عقدة مكتملة إلى حمولة حدث agent_end وفق العقد."""
@@ -47,7 +44,7 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
     settings = get_settings()
     conversation_id = request.conversation_id or str(uuid.uuid4())
     tenant_id = _resolve_tenant_id(http_request)
-    logger.info("بث وارد [%s]: %s", conversation_id[:8], request.question)
+    logger.info("طلب بث وارد [%s]", conversation_id[:8])
 
     def event_stream() -> Iterator[str]:
         # 1) الحدث الأول دائماً: meta — هوية الطلب والمزوّد الحالي
@@ -62,12 +59,8 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
             ),
         )
 
-        route = "sql_agent"
-        answer = ""
+        state: dict = {"route": "", "answer": ""}
         agents: list[str] = []
-        results: list[dict] = []
-        raw_citations: list = []
-        rows_truncated = False
 
         try:
             # 2) بث تحديثات المخطط — كل تحديث = عقدة اكتملت
@@ -80,41 +73,32 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
                     "agent_trace": [],
                     "citations": [],
                 },
-                config={"recursion_limit": _RECURSION_LIMIT},
+                config={"recursion_limit": MAX_GRAPH_STEPS},
             ):
                 for node_name, node_state in (update or {}).items():
                     if not isinstance(node_state, dict):
                         continue
                     agents.append(node_name)
-                    route = node_state.get("route", route) or route
-                    answer = node_state.get("answer", "") or answer
-                    results = node_state.get("query_results") or results
-                    if node_state.get("citations"):
-                        raw_citations.extend(node_state["citations"])
-                    rows_truncated = bool(node_state.get("rows_truncated", rows_truncated))
+                    accumulate_public_update(state, node_state)
                     yield sse_event("agent_end", _node_payload(node_name, node_state))
 
             # 3) الحدث الختامي: الإجابة النهائية + جدول النتائج والمصادر إن وُجدت
-            table = (
-                TablePayload.from_results(results, truncated=rows_truncated)
-                if results
-                else None
-            )
-            citations = _normalize_citations(raw_citations)
             yield sse_event(
                 "final",
                 FinalPayload(
                     conversation_id=conversation_id,
-                    answer=answer,
-                    route=route,
+                    answer=state.get("answer", ""),
+                    route=state.get("route", ""),
                     agents=agents,
-                    table=table,
-                    citations=citations,
+                    **project_chat_result(state),
                 ),
             )
-        except Exception as exc:  # noqa: BLE001 — أي فشل يصل المستخدم بوضوح
+        except Exception:  # noqa: BLE001 — لا ترسل الاستثناء الداخلي للعميل
             logger.exception("فشل بث المحادثة [%s]", conversation_id[:8])
-            yield sse_event("error", ErrorPayload(code="graph_execution", message=str(exc)))
+            yield sse_event(
+                "error",
+                ErrorPayload(code="graph_execution", message="تعذر استكمال الطلب. حاول مرة أخرى."),
+            )
 
     return StreamingResponse(
         event_stream(),

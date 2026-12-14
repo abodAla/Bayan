@@ -95,11 +95,108 @@ export interface AgentEndPayload {
   duration_ms?: number | null;
 }
 
+/** Sprint 3 result contracts — additive; ADR-009 review required. */
+export type ResultStatus = "success" | "empty" | "partial" | "clarification" | "refused" | "failed";
+export type Coverage = "complete_for_query" | "truncated" | "unknown";
+export type MetricOperation =
+  | "count" | "sum" | "mean" | "median" | "min" | "max" | "stddev"
+  | "difference" | "percent_change" | "share" | "other";
+export type MetricStatus = "computed" | "undefined" | "insufficient_data";
+export type ChartType = "line" | "bar" | "pie" | "scatter" | "histogram";
+
+export interface WarningItem {
+  code: string;
+  message: string;
+}
+
+export interface MetricComparison {
+  previous_value?: string | null;
+  current_value?: string | null;
+  previous_label: string;
+  current_label: string;
+}
+
+export interface MetricItem {
+  id: string;
+  label: string;
+  value: string | null; // decimal string, never round through Number
+  unit?: string | null;
+  operation: MetricOperation;
+  scope: string;
+  status: MetricStatus;
+  comparison?: MetricComparison | null;
+}
+
+export interface ChartPoint {
+  x: number;
+  y: number;
+}
+
+export type ChartSeries =
+  | { name: string; values: (number | null)[]; points?: null }
+  | { name: string; points: ChartPoint[]; values?: null };
+
+export interface ChartPayload {
+  id: string;
+  type: ChartType;
+  title: string;
+  x_label?: string | null;
+  y_label?: string | null;
+  unit?: string | null;
+  categories?: string[];
+  series: ChartSeries[];
+}
+
+export interface OutlierItem {
+  metric_label: string;
+  observation_label: string;
+  value: string;
+  method: string;
+  lower: string;
+  upper: string;
+  interpretation: string;
+}
+
+export interface AnalysisPayload {
+  summary: string;
+  metrics?: MetricItem[];
+  charts?: ChartPayload[];
+  outliers?: OutlierItem[];
+  coverage: Coverage;
+}
+
+export interface ReportSection {
+  title: string;
+  text: string;
+}
+
+export interface ReportPayload {
+  report_id?: string | null;
+  title: string;
+  summary: string;
+  period?: string | null;
+  sections?: ReportSection[];
+  metrics?: MetricItem[];
+  tables?: TablePayload[];
+  charts?: ChartPayload[];
+  citations?: CitationItem[];
+  warnings?: WarningItem[];
+}
+
+/** Same wire names in REST, SSE, and the optional message fields. */
+export interface ResultFields {
+  result_status?: ResultStatus | null;
+  analysis?: AnalysisPayload | null;
+  report?: ReportPayload | null;
+  warnings?: WarningItem[];
+  result_id?: string | null;
+}
+
 /**
  * حمولة حدث final في تدفق SSE
  * متطابق مع backend/app/core/events.py: FinalPayload
  */
-export interface FinalPayload {
+export interface FinalPayload extends ResultFields {
   conversation_id: string;
   answer: string;
   route: string;
@@ -120,7 +217,7 @@ export interface ErrorPayload {
 /**
  * استجابة المحادثة العادية غير المتدفقة
  */
-export interface ChatResponse {
+export interface ChatResponse extends ResultFields {
   conversation_id: string;
   question: string;
   answer: string;
@@ -144,7 +241,7 @@ export interface SSEEventCallbacks {
 /**
  * نموذج رسالة المحادثة في واجهة المستخدم
  */
-export interface ChatMessage {
+export interface ChatMessage extends ResultFields {
   id: string;
   role: "user" | "assistant";
   content: string;
@@ -155,6 +252,8 @@ export interface ChatMessage {
   route?: string;
   agents?: string[];
   durationMs?: number | null;
+  /** Structured evidence is not persisted in browser history. */
+  structuredResultExpired?: boolean;
   isStreaming?: boolean;
   /** Set when the reader stopped the stream before the answer completed. */
   stopped?: boolean;

@@ -4,6 +4,7 @@
  * conversation is not lost when the browser is closed.
  */
 import type { ChatMessage, MetaPayload } from "@/types";
+import { forLocalHistory } from "./structured-result";
 
 const SESSION_KEY = "bayan_chat_session_v2";
 const DRAFT_KEY = "bayan_chat_draft_v2";
@@ -41,7 +42,8 @@ export function normalizeMessages(value: unknown): ChatMessage[] {
     })
     .map((message) =>
       message.isStreaming ? { ...message, isStreaming: false, stopped: true } : message
-    );
+    )
+    .map(forLocalHistory);
 }
 
 export function loadSession(): ChatSession | null {
@@ -78,7 +80,9 @@ export function saveSession(session: Omit<ChatSession, "updatedAt">): void {
   try {
     store.setItem(
       SESSION_KEY,
-      JSON.stringify({ ...session, updatedAt: Date.now() })
+      JSON.stringify({
+        ...session, messages: session.messages.map(forLocalHistory), updatedAt: Date.now(),
+      })
     );
   } catch {
     // Storage quota or private mode — the workspace keeps working in memory.

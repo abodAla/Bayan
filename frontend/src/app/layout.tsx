@@ -6,6 +6,7 @@ import "@/styles/bayan-responsive.css";
 import "@/styles/bayan-legacy.css";
 import "@/styles/chat.css";
 import "@/styles/chat-conversation.css";
+import "@/styles/chat-analytics.css";
 
 const ibmPlexSansArabic = localFont({
   src: [

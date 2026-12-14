@@ -252,3 +252,22 @@ def test_cross_tenant_and_cross_source_isolation_in_semantic_search():
     executed_sql = "\n".join(sql for sql, _ in cur.executed)
     assert "pg_advisory_xact_lock" in executed_sql
     assert conn.committed is True
+
+
+
+def test_pgvector_catalog_filters_exact_resource_ids_in_sql():
+    cursor = _StubPgCursor()
+    repo = PgVectorSemanticRepository(
+        dimensions=2, connect_fn=lambda _url: _StubPgConnection(cursor),
+    )
+    assert repo.list_active_views(
+        tenant_id="tenant-a", source_id="source-a",
+        allowed_views=["v_sales"], allowed_classifications=["masked"],
+        allowed_entry_ids=["entry-a"],
+    ) == []
+    [(sql, parameters)] = cursor.executed
+    assert "entry_id = ANY(%s)" in sql
+    assert "tenant_id = %s" in sql and "source_id = %s" in sql
+    assert parameters == ("tenant-a", ["masked"], "source-a", ["v_sales"], ["entry-a"])
+    assert repo.list_active_views(tenant_id="tenant-a", allowed_entry_ids=[]) == []
+    assert len(cursor.executed) == 1

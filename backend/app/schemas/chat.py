@@ -2,10 +2,22 @@
 
 import datetime
 import decimal
+import math
 import uuid
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from app.schemas.analytics import (
+    AnalysisPayload,
+    ChartPayload,
+    ContractModel,
+    MetricItem,
+    ResultStatus,
+    Text,
+    WarningItem,
+    ensure_unique_ids,
+)
 
 
 class ChatTurn(BaseModel):
@@ -82,12 +94,17 @@ TABLE_DISPLAY_MAX_ROWS = 50
 
 def _json_safe(value: Any) -> Any:
     """تحويل قيمة قاعدة بيانات إلى قيمة JSON آمنة للبث والعرض."""
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, datetime.datetime | datetime.date | datetime.time):
         return value.isoformat()
     if isinstance(value, decimal.Decimal):
-        return float(value)
+        if not value.is_finite():
+            return None
+        converted = float(value)
+        return converted if math.isfinite(converted) else None
     if isinstance(value, uuid.UUID | bytes | bytearray):
         return str(value)
     return str(value)
@@ -132,7 +149,51 @@ class TablePayload(BaseModel):
         return cls(columns=columns, rows=rows, truncated=display_truncated)
 
 
-class ChatResponse(BaseModel):
+class ReportSection(ContractModel):
+    title: Text
+    text: Text
+
+
+class ReportPayload(ContractModel):
+    report_id: Text | None = None
+    title: Text
+    summary: Text
+    period: Text | None = None
+    sections: list[ReportSection] = Field(default_factory=list)
+    metrics: list[MetricItem] = Field(default_factory=list)
+    tables: list[TablePayload] = Field(default_factory=list)
+    charts: list[ChartPayload] = Field(default_factory=list)
+    citations: list[CitationItem] = Field(default_factory=list)
+    warnings: list[WarningItem] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def validate_ids(self) -> Self:
+        ensure_unique_ids(self.metrics)
+        ensure_unique_ids(self.charts)
+        return self
+
+
+class ResultFields(BaseModel):
+    """Additive Sprint 3 fields shared by REST and SSE.
+
+    None means the legacy execution path did not yet produce a status.
+    The new orchestrator will explicitly classify completed results.
+    """
+
+    result_status: ResultStatus | None = None
+    analysis: AnalysisPayload | None = None
+    report: ReportPayload | None = None
+    warnings: list[WarningItem] = Field(default_factory=list)
+    result_id: Text | None = None
+
+    @model_validator(mode="after")
+    def validate_partial_result(self) -> Self:
+        if self.result_status == "partial" and not self.warnings:
+            raise ValueError("Partial results require a warning")
+        return self
+
+
+class ChatResponse(ResultFields):
     """استجابة المحادثة النهائية."""
 
     conversation_id: str

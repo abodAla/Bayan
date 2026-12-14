@@ -11,6 +11,7 @@ interface ChatInputProps {
   onNewChat: () => void;
   isStreaming: boolean;
   hasConversation: boolean;
+  showInitialExamples?: boolean;
   className?: string;
 }
 
@@ -29,6 +30,7 @@ export function ChatInput({
   onNewChat,
   isStreaming,
   hasConversation,
+  showInitialExamples = true,
   className = "",
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -78,7 +80,7 @@ export function ChatInput({
 
   return (
     <div className={`cx-composer ${className}`}>
-      {hasConversation ? (
+      {hasConversation || !showInitialExamples ? (
         <>
           <div className="cx-composer-top">
             <button

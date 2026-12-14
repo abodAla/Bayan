@@ -96,9 +96,17 @@ jobs:
           cache-dependency-path: |
             backend/requirements.txt
             backend/requirements-dev.txt
+            backend/requirements-export.txt
 
       - name: تثبيت الاعتماديات (تشغيل + تطوير + قاعدة اختبار pgvector)
         run: pip install -r requirements.txt -r requirements-dev.txt pgserver || pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: تجهيز خط عربي للاختبار
+        run: |
+          if [ ! -f /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf ]; then
+            sudo apt-get update
+            sudo apt-get install -y fonts-dejavu-core
+          fi
 
       - name: تجهيز القاعدة التجريبية (schema + seed + views + reader)
         working-directory: .

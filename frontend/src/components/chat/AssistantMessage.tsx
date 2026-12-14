@@ -3,6 +3,8 @@
 import { useState } from "react";
 import type { ChatMessage } from "@/types";
 import { ResultsTable } from "./ResultsTable";
+import { StructuredResult } from "./StructuredResult";
+import { hasStructuredResult, hidesEvidence, RESULT_LABELS } from "@/lib/chat/structured-result";
 import { CitationsList } from "./CitationsList";
 import { StreamingIndicator } from "./StreamingIndicator";
 import { ErrorMessage } from "./ErrorMessage";
@@ -53,10 +55,13 @@ export function AssistantMessage({
   const [copied, setCopied] = useState(false);
 
   const hasContent = Boolean(message.content && message.content.trim());
-  const hasTable = Boolean(message.table);
-  const citations = message.citations || [];
+  const denied = hidesEvidence(message.result_status);
+  const structured = !denied && Boolean(message.analysis || message.report);
+  const hasStructuredEvidence = hasStructuredResult(message);
+  const hasTable = !denied && Boolean(message.table);
+  const citations = denied ? [] : message.citations || [];
   const hasCitations = citations.length > 0;
-  const traces = message.agentTrace || [];
+  const traces = denied ? [] : message.agentTrace || [];
 
   // استعلام SQL الحقيقي المنفَّذ — شفافية تقنية يتحكم بها المستخدم بنفسه
   const sqlEntry = [...traces].reverse().find((trace) => typeof trace.sql === "string" && trace.sql.trim());
@@ -71,7 +76,10 @@ export function AssistantMessage({
         : "done";
 
   const duration = formatDuration(message.durationMs);
-  const showActions = state === "done" && (hasContent || hasTable || hasCitations);
+  const showActions = state === "done" && !denied && !message.structuredResultExpired
+    && (hasContent || hasTable || hasCitations || structured);
+  const statusLabel = state === "done" && message.result_status
+    ? RESULT_LABELS[message.result_status] ?? STATE_LABELS[state] : STATE_LABELS[state];
   const lastAgent = message.isStreaming ? traces[traces.length - 1]?.agent : undefined;
 
   const handleCopyAnswer = async () => {
@@ -88,7 +96,9 @@ export function AssistantMessage({
     >
       <header className="cx-answer-head">
         <span className="cx-author">إجابة بيان</span>
-        <span className={`cx-state is-${state}`}>{STATE_LABELS[state]}</span>
+        <span className={`cx-state is-${state}`} data-result-status={message.result_status || undefined}>
+          {message.structuredResultExpired ? "نتيجة سابقة" : statusLabel}
+        </span>
       </header>
 
       {message.isStreaming && !hasContent && (
@@ -102,11 +112,18 @@ export function AssistantMessage({
         <div className="cx-stopped">تم إيقاف الطلب قبل اكتمال الإجابة.</div>
       )}
 
-      {hasContent && <p className="cx-answer-text">{message.content}</p>}
-
-      {hasTable && <ResultsTable table={message.table} />}
-
-      {hasCitations && <CitationsList citations={citations} />}
+      {structured && !message.isStreaming ? <>
+        <StructuredResult key={message.report ? "report" : "analysis"} message={message}/>
+        {hasContent && <details className="ba-answer-transcript">
+          <summary>نص الإجابة الكامل</summary>
+          <p className="cx-answer-text">{message.content}</p>
+        </details>}
+      </> : <>
+        {hasContent && <p className="cx-answer-text">{message.content}</p>}
+        <StructuredResult message={message}/>
+        {hasTable && <ResultsTable table={message.table} allowExport={!hasStructuredEvidence} />}
+        {hasCitations && <CitationsList citations={citations} />}
+      </>}
 
       {message.error && (
         <ErrorMessage error={message.error} onRetry={canRetry ? onRetry : undefined} />
@@ -165,7 +182,7 @@ export function AssistantMessage({
 
       {!message.isStreaming && !message.error && (
         <footer className="cx-foot">
-          {message.agents && message.agents.length > 0 && (
+          {!denied && message.agents && message.agents.length > 0 && (
             <span>
               <Route size={12} aria-hidden="true" />
               اكتمل عبر: {message.agents.map((agent) => AGENT_LABELS[agent] ?? agent).join(" ← ")}

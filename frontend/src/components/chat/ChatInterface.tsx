@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import type { ChatMessage, MetaPayload, AgentTraceEntry } from "@/types";
 import { streamChat } from "@/lib/chat/sse-client";
+import { applyFinalResult, hasStructuredResult } from "@/lib/chat/structured-result";
 import { clearSession, loadDraft, loadSession, saveDraft, saveSession } from "@/lib/chat/chat-session";
 import {
   deleteConversation,
@@ -18,7 +19,7 @@ import { UserMessage } from "./UserMessage";
 import { AssistantMessage } from "./AssistantMessage";
 import { ChatInput } from "./ChatInput";
 import { ScrollToLatest } from "./ScrollToLatest";
-import { ShieldCheck, Table2, BookOpenCheck } from "lucide-react";
+import { AnalysisWelcome } from "./AnalysisWelcome";
 
 type Exchange = {
   question?: ChatMessage;
@@ -52,7 +53,8 @@ function groupExchanges(messages: ChatMessage[]): Exchange[] {
 /** بناء سياق المحادثة السابق (بحد 10 أدوار) لفهم المشرف للإحالات والضمائر. */
 function buildHistoryTurns(messages: ChatMessage[]): { role: "user" | "assistant"; content: string }[] {
   return messages
-    .filter((message) => message.content.trim().length > 0)
+    .filter((message) => !message.structuredResultExpired && !hasStructuredResult(message)
+      && message.content.trim().length > 0)
     .map((message) => ({ role: message.role, content: message.content }))
     .slice(-10);
 }
@@ -228,17 +230,7 @@ export function ChatInterface() {
             const copy = [...prev];
             const targetIndex = copy.findIndex((message) => message.id === assistantMessageId);
             if (targetIndex !== -1) {
-              copy[targetIndex] = {
-                ...copy[targetIndex],
-                content: finalData.answer || "(تم إكمال الاستعلام)",
-                table: finalData.table || null,
-                // المصادر المرجعية الموثقة من وكيل RAG — اختيارية في العقد
-                citations: finalData.citations || [],
-                route: finalData.route,
-                agents: finalData.agents,
-                durationMs: totalDuration,
-                isStreaming: false,
-              };
+              copy[targetIndex] = applyFinalResult(copy[targetIndex], finalData, totalDuration);
             }
             return copy;
           });
@@ -356,27 +348,10 @@ export function ChatInterface() {
             onScroll={handleTranscriptScroll}
           >
             {messages.length === 0 ? (
-              <div className="cx-empty">
-                <h2>اسأل عن بيانات الجامعة</h2>
-                <p>
-                  اكتب سؤالك بالعربية، وسيبنى بيان الاستعلام المناسب على العروض الذكية المعتمدة،
-                  ثم يعرض الإجابة مع النتائج والمصادر.
-                </p>
-                <ul className="cx-caps">
-                  <li>
-                    <ShieldCheck size={16} aria-hidden="true" />
-                    استعلامات قراءة فقط على مصادر البيانات المعتمدة
-                  </li>
-                  <li>
-                    <Table2 size={16} aria-hidden="true" />
-                    جدول نتائج مع استعلام SQL المستخدم
-                  </li>
-                  <li>
-                    <BookOpenCheck size={16} aria-hidden="true" />
-                    إجابة موثقة بالمصادر من اللوائح الرسمية
-                  </li>
-                </ul>
-              </div>
+              <AnalysisWelcome disabled={isStreaming} onSelect={(question) => {
+                setInputValue(question);
+                document.getElementById("bayan-chat-input")?.focus();
+              }}/>
             ) : (
               exchanges.map((exchange, index) => {
                 const answer = exchange.answer;
@@ -416,6 +391,7 @@ export function ChatInterface() {
           onNewChat={handleNewChat}
           isStreaming={isStreaming}
           hasConversation={messages.length > 0}
+          showInitialExamples={false}
         />
       </div>
 

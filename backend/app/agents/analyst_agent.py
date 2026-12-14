@@ -1,32 +1,46 @@
-"""وكيل المحلل — يحوّل النتائج الخام إلى رؤى واتجاهات ورسوم.
+"""Analyst node — deterministic descriptive statistics over acquired SQL evidence."""
 
-المسؤولية (وفق الوثيقة) — يُبنى في Sprint 3:
-  1. قراءة نتائج SQL (state["query_results"]) واكتشاف نمطها:
-     سلسلة زمنية؟ توزيع فئوي؟ مقارنة؟
-  2. توليد تحليل عربي: اتجاه عام، قفزات لافتة، مقارنات بين الفترات
-  3. اختيار نوع الرسم الأنسب (خطي/شريطي/دائري/مبعثر) وفق شكل البيانات
-  4. إخراج مواصفة رسم ECharts متوافقة مع RTL (يستهلكها الـ frontend)
-
-الوضع الحالي (Sprint 0): علبة موثّقة — تُملأ في Sprint 3.
-"""
+import time
 
 from app.agents.state import AgentState
+from app.agents.statistics_engine import describe_dataset
 
 ANALYST_AGENT_NAME = "analyst_agent"
 
 
 def analyst_agent_node(state: AgentState) -> dict:
-    """عقدة المحلل — تحليل النتائج واقتراح الرسوم (قيد الإنشاء)."""
-    # TODO(Sprint 3):
-    #   1) pattern = detect_pattern(state["query_results"])
-    #   2) insight = llm.analyze(question, results)
-    #   3) chart = chart_engine.recommend(pattern, results)
+    """Calculate from actual SQL values; never query a database or call a model."""
+    started = time.perf_counter()
+    if state.get("error") or state.get("result_status") in ("refused", "failed", "clarification"):
+        return {
+            "agent_trace": [{
+                "agent": ANALYST_AGENT_NAME, "note": "تجاوز التحليل لعدم صلاحية مسار البيانات",
+                "status": "skipped", "duration_ms": 0,
+            }],
+        }
+    result = describe_dataset(
+        state.get("query_results") or [],
+        question=state.get("resolved_question") or state.get("question", ""),
+        metadata=state.get("data_metadata"),
+        rows_truncated=state.get("rows_truncated"),
+        sql_query=state.get("sql_query") or "",
+    )
+    answer = (
+        result.analysis.summary if result.analysis is not None
+        else "لا توجد صفوف مسترجعة لإجراء التحليل الإحصائي."
+    )
     return {
-        "answer": "وكيل المحلل هيكل فقط — التحليل والرسوم تُبنى في Sprint 3.",
-        "agent_trace": [
-            {
-                "agent": ANALYST_AGENT_NAME,
-                "note": "هيكل فقط: التحليل والرسوم تُبنى في Sprint 3",
-            }
-        ],
+        "analysis": result.analysis,
+        "answer": answer,
+        "result_status": result.status,
+        "warnings": result.warnings,
+        "agent_trace": [{
+            "agent": ANALYST_AGENT_NAME,
+            "note": (
+                f"حساب حتمي: {len(result.analysis.metrics)} مؤشرًا من الصفوف المسترجعة"
+                if result.analysis is not None else "لا توجد صفوف للتحليل"
+            ),
+            "status": "done" if result.analysis is not None else "skipped",
+            "duration_ms": int((time.perf_counter() - started) * 1000),
+        }],
     }

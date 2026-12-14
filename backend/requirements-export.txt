@@ -1,0 +1,6 @@
+# Optional offline/worker export dependencies, deliberately outside the lean
+# Vercel runtime. Install only in an export-enabled deployment or CI.
+openpyxl>=3.1,<4
+reportlab>=4.2,<5
+arabic-reshaper>=3.0,<4
+python-bidi>=0.6,<1

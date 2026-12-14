@@ -46,3 +46,14 @@ def test_table_execution_truncation_passes_through():
 def test_table_empty_results():
     table = TablePayload.from_results([], truncated=False)
     assert table.columns == [] and table.rows == [] and table.truncated is False
+
+
+
+def test_table_nonfinite_values_are_json_null():
+    table = TablePayload.from_results([{
+        "nan": float("nan"),
+        "inf": float("inf"),
+        "decimal_nan": decimal.Decimal("NaN"),
+        "decimal_inf": decimal.Decimal("-Infinity"),
+    }])
+    assert table.rows == [[None, None, None, None]]

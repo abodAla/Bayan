@@ -58,6 +58,7 @@ class SemanticIndexRepository(Protocol):
         source_id: str | None = None,
         allowed_views: Sequence[str] | None = None,
         allowed_classifications: Sequence[str] | None = None,
+        allowed_entry_ids: Sequence[str] | None = None,
     ) -> list[SemanticEntry]: ...
 
 
@@ -403,10 +404,13 @@ class PgVectorSemanticRepository:
         source_id: str | None = None,
         allowed_views: Sequence[str] | None = None,
         allowed_classifications: Sequence[str] | None = None,
+        allowed_entry_ids: Sequence[str] | None = None,
     ) -> list[SemanticEntry]:
         if not tenant_id.strip():
             raise ValueError("tenant_id مطلوب لقراءة المشاهد المعتمدة من الفهرس.")
         if allowed_views is not None and len(allowed_views) == 0:
+            return []
+        if allowed_entry_ids is not None and not allowed_entry_ids:
             return []
         clauses = [
             "tenant_id = %s",
@@ -431,6 +435,9 @@ class PgVectorSemanticRepository:
         if allowed_views is not None:
             clauses.append("technical_name = ANY(%s)")
             params.append(list(allowed_views))
+        if allowed_entry_ids is not None:
+            clauses.append("entry_id = ANY(%s)")
+            params.append(list(allowed_entry_ids))
         where_sql = " AND ".join(clauses)
         with self._connect() as conn:
             with conn.cursor() as cur:
@@ -648,10 +655,12 @@ class InMemorySemanticRepository:
         source_id: str | None = None,
         allowed_views: Sequence[str] | None = None,
         allowed_classifications: Sequence[str] | None = None,
+        allowed_entry_ids: Sequence[str] | None = None,
     ) -> list[SemanticEntry]:
         if not tenant_id.strip():
             raise ValueError("tenant_id مطلوب لقراءة المشاهد المعتمدة من الفهرس.")
         allowed_set = set(allowed_views) if allowed_views is not None else None
+        entry_ids = set(allowed_entry_ids) if allowed_entry_ids is not None else None
         allowed_cls_set = (
             {
                 str(c).strip().lower()
@@ -673,6 +682,7 @@ class InMemorySemanticRepository:
             and (allowed_cls_set is None or rec.entry.classification.lower() in allowed_cls_set)
             and (source_id is None or rec.entry.source_id == source_id)
             and (allowed_set is None or rec.entry.technical_name in allowed_set)
+            and (entry_ids is None or rec.entry.entry_id in entry_ids)
         ]
         views.sort(key=lambda e: (e.technical_name, e.schema_qualified_name))
         return views
