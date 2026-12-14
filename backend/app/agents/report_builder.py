@@ -153,9 +153,7 @@ def build_structured_report(state: AgentState) -> ReportBuild:
             "مسار تفويض الموارد غير متاح؛ لم يُنشأ التقرير.",
         )
     status = state.get("result_status")
-    if status in ("refused", "clarification", "failed") and not (
-        status == "failed" and state.get("citations") and _attempted(state, "rag_agent")
-    ):
+    if status in ("refused", "clarification", "failed"):
         return ReportBuild(None, status, [], "لم يُنشأ تقرير لعدم اكتمال الطلب.")
 
     previous = [
@@ -179,11 +177,16 @@ def build_structured_report(state: AgentState) -> ReportBuild:
             "missing_policy_evidence",
             "لم يكتمل الاستعلام المرتبط باللائحة؛ التقرير لا يثبت تطبيق المعيار.",
         )
+    if hybrid and sql_done and not citations:
+        # This should be unreachable in the compiled graph. Do not publish a
+        # policy-dependent report when its prerequisite evidence is absent.
+        rows = []
+        warn("missing_policy_evidence", "غابت المراجع اللازمة للتقرير المرتبط باللائحة.")
     if state.get("query_results") and not sql_done:
         warn("report_sql_unverified", "استُبعدت نتائج لا يقابلها تنفيذ SQL مكتمل.")
     if state.get("citations") and not rag_attempted:
         warn("report_sources_unverified", "استُبعدت مراجع بلا أثر استرجاع في الطلب الحالي.")
-    if state.get("error"):
+    if state.get("error") or (rag_attempted and not _completed(state, "rag_agent")):
         warn("report_upstream_failure", "تعذر تنفيذ جزء من الطلب؛ عُرضت الأدلة المتاحة فقط.")
     if state.get("rows_truncated") and rows:
         warn("truncated_data", "تم الاقتصاص عند حد صفوف التنفيذ.")
@@ -194,7 +197,7 @@ def build_structured_report(state: AgentState) -> ReportBuild:
         if state.get("error") or status == "failed":
             return ReportBuild(None, "failed", new, "تعذر الحصول على أدلة لإنشاء التقرير.")
         return ReportBuild(
-            None, "empty", new, "لا توجد نتائج أو مراجع مطابقة لإعداد تقرير."
+            None, "empty", new, "لا توجد نتائج أو مراجع كافية لإعداد تقرير."
         )
 
     analysis = None

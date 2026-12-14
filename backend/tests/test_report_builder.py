@@ -135,6 +135,34 @@ def test_refused_or_scoped_state_cannot_create_report():
         assert built.report is None and built.status == "refused"
 
 
+def test_terminal_failure_cannot_republish_stale_references():
+    built = build_structured_report({
+        "result_status": "failed", "citations": [CITATION],
+        "agent_trace": [{"agent": "rag_agent", "status": "failed"}],
+    })
+    assert built.report is None and built.status == "failed"
+
+
+def test_partial_rag_failure_preserves_only_available_reference_evidence():
+    built = build_structured_report({
+        "result_status": "partial", "citations": [CITATION],
+        "agent_trace": [{"agent": "rag_agent", "status": "failed"}],
+        "error": "agent_execution_failed",
+    })
+    assert built.report is not None and built.status == "partial"
+    assert built.report.citations[0].doc_id == "test-doc"
+    assert "report_upstream_failure" in _codes(built)
+
+
+def test_hybrid_report_requires_reference_evidence():
+    built = build_structured_report(_sql_state(
+        [{"amount": 10}], route_plan=["rag_agent", "sql_agent", "reporter_agent"],
+        agent_trace=[SQL_DONE],
+    ))
+    assert built.report is None
+    assert "missing_policy_evidence" in _codes(built)
+
+
 def test_report_requires_execution_trace():
     built = build_structured_report(_sql_state([{"amount": 10}], agent_trace=[]))
     assert built.report is None
