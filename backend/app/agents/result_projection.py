@@ -38,7 +38,14 @@ def project_chat_result(state: dict) -> dict:
         elif state.get("answer"):
             status = "success"
 
-    if state.get("rows_truncated"):
+    if state.get("error") and status not in ("refused", "clarification"):
+        status = "partial" if rows or citations else "failed"
+
+    # Terminal refusal/failure/clarification must not publish stale evidence.
+    if status in ("refused", "failed", "clarification"):
+        rows, citations = [], []
+
+    if state.get("rows_truncated") and rows:
         if status in ("success", None):
             status = "partial"
         if not any(item.code == "truncated_data" for item in warnings):
@@ -51,10 +58,10 @@ def project_chat_result(state: dict) -> dict:
         ))
     fields = ResultFields(
         result_status=status,
-        analysis=state.get("analysis"),
-        report=state.get("report"),
-        warnings=warnings,
-        result_id=state.get("result_id"),
+        analysis=state.get("analysis") if status in ("success", "partial") else None,
+        report=state.get("report") if status in ("success", "partial") else None,
+        warnings=list({(w.code, w.message): w for w in warnings}.values()),
+        result_id=state.get("result_id") if status in ("success", "partial") else None,
     )
     return {
         **fields.model_dump(mode="json"),

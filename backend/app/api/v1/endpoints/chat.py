@@ -8,6 +8,7 @@ import uuid
 
 from fastapi import APIRouter, Request
 
+from app.agents.execution_plan import MAX_GRAPH_STEPS
 from app.agents.graph import bayan_graph
 from app.agents.result_projection import project_chat_result
 from app.core.config import get_settings
@@ -28,7 +29,7 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
     """معالجة سؤال عربي عبر سلسلة الوكلاء وإرجاع الإجابة."""
     conversation_id = request.conversation_id or str(uuid.uuid4())
     tenant_id = _resolve_tenant_id(http_request)
-    logger.info("سؤال وارد [%s]: %s", conversation_id[:8], request.question)
+    logger.info("طلب محادثة وارد [%s]", conversation_id[:8])
 
     state = bayan_graph.invoke(
         {
@@ -39,7 +40,7 @@ def chat(request: ChatRequest, http_request: Request) -> ChatResponse:
             "agent_trace": [],
             "citations": [],
         },
-        config={"recursion_limit": 10},
+        config={"recursion_limit": MAX_GRAPH_STEPS},
     )
 
     return ChatResponse(

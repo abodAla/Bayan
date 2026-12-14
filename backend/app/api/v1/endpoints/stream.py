@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from fastapi import APIRouter, Request
 from fastapi.responses import StreamingResponse
 
+from app.agents.execution_plan import MAX_GRAPH_STEPS
 from app.agents.graph import bayan_graph
 from app.agents.result_projection import accumulate_public_update, project_chat_result
 from app.api.v1.endpoints.chat import ChatRequest, _resolve_tenant_id
@@ -22,10 +23,6 @@ from app.core.events import AgentEndPayload, ErrorPayload, FinalPayload, MetaPay
 from app.core.logging import logger
 
 router = APIRouter()
-
-# ميزانية خطوات لكل طلب — تمنع دوران المخطط اللانهائي
-_RECURSION_LIMIT = 10
-
 
 def _node_payload(node_name: str, node_state: dict) -> AgentEndPayload:
     """تحويل حالة عقدة مكتملة إلى حمولة حدث agent_end وفق العقد."""
@@ -47,7 +44,7 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
     settings = get_settings()
     conversation_id = request.conversation_id or str(uuid.uuid4())
     tenant_id = _resolve_tenant_id(http_request)
-    logger.info("بث وارد [%s]: %s", conversation_id[:8], request.question)
+    logger.info("طلب بث وارد [%s]", conversation_id[:8])
 
     def event_stream() -> Iterator[str]:
         # 1) الحدث الأول دائماً: meta — هوية الطلب والمزوّد الحالي
@@ -62,7 +59,7 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
             ),
         )
 
-        state: dict = {"route": "sql_agent", "answer": ""}
+        state: dict = {"route": "", "answer": ""}
         agents: list[str] = []
 
         try:
@@ -76,7 +73,7 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
                     "agent_trace": [],
                     "citations": [],
                 },
-                config={"recursion_limit": _RECURSION_LIMIT},
+                config={"recursion_limit": MAX_GRAPH_STEPS},
             ):
                 for node_name, node_state in (update or {}).items():
                     if not isinstance(node_state, dict):
@@ -91,7 +88,7 @@ def chat_stream(request: ChatRequest, http_request: Request) -> StreamingRespons
                 FinalPayload(
                     conversation_id=conversation_id,
                     answer=state.get("answer", ""),
-                    route=state.get("route", "sql_agent"),
+                    route=state.get("route", ""),
                     agents=agents,
                     **project_chat_result(state),
                 ),

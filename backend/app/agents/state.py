@@ -58,6 +58,7 @@ class AgentState(TypedDict, total=False):
     # authorization_context is server-only; never serialize or checkpoint it.
     authorization_context: AuthorizationContext
     request_id: str
+    resolved_question: str  # user-wording context for a fresh retrieval, not stored facts
     intent: Intent
     output_format: OutputFormat
     data_metadata: DatasetMeta

@@ -42,12 +42,6 @@ def _deterministic_synthesis(state: AgentState) -> tuple[str, str]:
     plan = state.get("route_plan") or []
 
     # 1) إذا تعذر التنفيذ أو رفضت عقدة سابقة لغياب الدليل: احفظ الرسالة الصريحة
-    if error and not results and not citations:
-        return (
-            prior_answer or "تعذر استكمال الطلب لعدم توفر بيانات أو مراجع كافية.",
-            "نقل اعتذار منضبط عن نقص البيانات/المراجع دون اختراع",
-        )
-
     # A skipped SQL step cannot be presented as a completed hybrid answer.
     sql_ran = any(
         entry.get("agent") == "sql_agent" for entry in state.get("agent_trace", [])
@@ -57,6 +51,12 @@ def _deterministic_synthesis(state: AgentState) -> tuple[str, str]:
         if error:
             message = "لم يُنفذ الاستعلام لتعذر استرجاع المعيار اللائحي الموثق."
         return f"{prior_answer}\n\n{message}".strip(), "إيقاف المسار الهجين عند نقص الدليل"
+
+    if error and not results and not citations:
+        return (
+            prior_answer or "تعذر استكمال الطلب لعدم توفر بيانات أو مراجع كافية.",
+            "نقل اعتذار منضبط عن نقص البيانات/المراجع دون اختراع",
+        )
 
     # 2) المسار الهجين (RAG + SQL): دمج المعيار اللائحي مع نتيجة البيانات
     if citations and (results or "sql_agent" in plan):
@@ -72,7 +72,10 @@ def _deterministic_synthesis(state: AgentState) -> tuple[str, str]:
                 parts.append(f"تم استخراج {count} نتيجة مطابقة من قاعدة البيانات.")
         elif prior_answer:
             parts.append(prior_answer)
-        if state.get("result_status") == "partial" and prior_answer and results:
+        if (
+            (state.get("analysis") or state.get("result_status") == "partial")
+            and prior_answer and results
+        ):
             parts.append(prior_answer)
         if sources_text:
             parts.append(f"المصدر المعتمد: {sources_text}.")
@@ -134,7 +137,7 @@ def _llm_synthesis(state: AgentState, fallback_answer: str) -> str:
             + custom
             + "\n"
         )
-    llm = get_llm(REPORTER_AGENT_NAME)
+    llm = get_llm("reporter")
     response = llm.invoke(prompt)
     text = str(response.content if hasattr(response, "content") else response).strip()
     return text or fallback_answer
@@ -152,10 +155,16 @@ def reporter_agent_node(state: AgentState) -> dict:
         entry.get("agent") == "sql_agent" for entry in state.get("agent_trace", [])
     )
     missing_policy = "rag_agent" in plan and "sql_agent" in plan and not sql_ran
-    incomplete = bool(state.get("error") or state.get("result_status") == "partial")
+    incomplete = bool(
+        state.get("error") or state.get("result_status") == "partial"
+        or state.get("rows_truncated")
+    )
+    report_pending = state.get("intent") == "report" or state.get("output_format") not in (
+        None, "chat"
+    )
     if (
         get_settings().llm_provider.strip().lower() != "mock"
-        and has_substance and not missing_policy and not incomplete
+        and has_substance and not missing_policy and not incomplete and not report_pending
     ):
         try:
             final_answer = _llm_synthesis(state, fallback_answer)
@@ -177,6 +186,13 @@ def reporter_agent_node(state: AgentState) -> dict:
                 code="missing_policy_evidence",
                 message="توقف الاستعلام لأن المعيار اللائحي اللازم غير كافٍ.",
             )]
+    if report_pending and has_substance and not missing_policy:
+        message = "تم إحضار الأدلة، لكن إنشاء التقرير المنظم أو ملف التصدير لم يكتمل بعد."
+        update["result_status"] = "partial"
+        update.setdefault("warnings", []).append(
+            WarningItem(code="report_unavailable", message=message)
+        )
+        final_answer = f"{final_answer}\n\n{message}".strip()
     return {
         **update,
         "answer": final_answer,
