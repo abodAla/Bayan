@@ -18,7 +18,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.agents.execution_plan import ExecutionPlan, valid_plan
+from app.agents.execution_plan import ExecutionPlan, PlanningOutcome, valid_plan
 from app.agents.intent_rules import (
     ambiguous_request,
     analysis_requested,
@@ -401,37 +401,51 @@ def _llm_route_plan(question: str, history: list | None = None) -> tuple[str, li
     return route, steps, decision.reason.strip()[:240]
 
 
-def _select_plan(
-    question: str, history: list | None = None
-) -> tuple[ExecutionPlan, str, str | None]:
-    """One request produces one immutable plan and an optional fresh retrieval query."""
+def plan_request(question: str, history: list | None = None) -> PlanningOutcome:
+    """The actual production planner, with internal origin/fallback diagnostics."""
     if _is_write_request(question):
-        return ExecutionPlan("refusal", (REFUSAL_ROUTE,)), "رفض طلب كتابة", None
+        return PlanningOutcome(
+            ExecutionPlan("refusal", (REFUSAL_ROUTE,)), "رفض طلب كتابة", None, "gate"
+        )
     effective = resolve_reference(question, history)
     if (
         effective is None or ambiguous_request(question)
         or _UNSPECIFIED_REQUEST.fullmatch(question)
+        or (effective != question and _is_write_request(effective))
     ):
-        return ExecutionPlan("clarification", (DIRECT_ROUTE,)), "استيضاح مطلوب", None
-    if effective != question and _is_write_request(effective):
-        return ExecutionPlan("clarification", (DIRECT_ROUTE,)), "استيضاح مطلوب", None
+        return PlanningOutcome(
+            ExecutionPlan("clarification", (DIRECT_ROUTE,)), "استيضاح مطلوب", None, "gate"
+        )
 
-    # Obvious direct requests are cheap and never accidentally start a specialist.
     if is_general_consultation(question):
-        return ExecutionPlan("general", (DIRECT_ROUTE,)), "استشارة عامة — إجابة مباشرة", None
+        return PlanningOutcome(
+            ExecutionPlan("general", (DIRECT_ROUTE,)), "استشارة عامة — إجابة مباشرة",
+            None, "gate",
+        )
 
     route, steps = _deterministic_route_plan(effective)
     reason = ""
+    source: Literal["gate", "rules", "model", "fallback"] = "rules"
+    fallback_error = None
     settings = get_settings()
     if settings.llm_provider.strip().lower() != "mock":
         try:
             route, steps, reason = _llm_route_plan(effective, history)
+            source = "model"
         except Exception as exc:  # noqa: BLE001
-            logger.warning("تعذر تخطيط المشرف (%s) — استخدام القواعد", type(exc).__name__)
+            source = "fallback"
+            fallback_error = type(exc).__name__
+            logger.warning("تعذر تخطيط المشرف (%s) — استخدام القواعد", fallback_error)
     if route == DIRECT_ROUTE:
-        return ExecutionPlan("clarification", (DIRECT_ROUTE,)), "استيضاح مطلوب", None
+        return PlanningOutcome(
+            ExecutionPlan("clarification", (DIRECT_ROUTE,)), "استيضاح مطلوب",
+            None, source, fallback_error,
+        )
     if route == REFUSAL_ROUTE:
-        return ExecutionPlan("refusal", (REFUSAL_ROUTE,)), "رفض طلب كتابة", None
+        return PlanningOutcome(
+            ExecutionPlan("refusal", (REFUSAL_ROUTE,)), "رفض طلب كتابة",
+            None, source, fallback_error,
+        )
 
     if "rag_agent" in steps and "sql_agent" in steps:
         intent = "policy_analysis" if "analyst_agent" in steps else "policy_query"
@@ -444,7 +458,16 @@ def _select_plan(
     else:
         intent = "knowledge" if route == "rag_agent" else "query"
     plan = ExecutionPlan(intent, tuple(steps), requested_format(question))
-    return plan, reason or "توجيه إلى " + " ← ".join(steps), effective
+    return PlanningOutcome(
+        plan, reason or "توجيه إلى " + " ← ".join(steps), effective, source, fallback_error
+    )
+
+
+def _select_plan(
+    question: str, history: list | None = None
+) -> tuple[ExecutionPlan, str, str | None]:
+    outcome = plan_request(question, history)
+    return outcome.plan, outcome.reason, outcome.effective_question
 
 
 def build_route_plan(question: str, history: list | None = None) -> tuple[str, list[str], str]:

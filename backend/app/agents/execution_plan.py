@@ -1,6 +1,7 @@
 """Validated routing plans: the LLM classifies, Python owns execution."""
 
 from dataclasses import dataclass
+from typing import Literal
 
 from app.agents.contracts import Intent, OutputFormat
 
@@ -45,6 +46,17 @@ class ExecutionPlan:
     @property
     def route(self) -> str:
         return self.steps[0]
+
+
+@dataclass(frozen=True, slots=True)
+class PlanningOutcome:
+    """Internal planner diagnostics; never serialized as part of a chat response."""
+
+    plan: ExecutionPlan
+    reason: str
+    effective_question: str | None
+    source: Literal["gate", "rules", "model", "fallback"]
+    fallback_error: str | None = None
 
 
 def valid_plan(route: object, steps: object) -> bool:
