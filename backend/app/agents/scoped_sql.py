@@ -7,11 +7,16 @@ deferred. This is not an executor or a replacement for database privileges.
 """
 
 from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
 
 import sqlglot
 from sqlglot import exp
 
+from app.agents.contracts import ColumnKind, ColumnMeta, DatasetMeta
 from app.agents.scoped_resources import ScopedCatalog, safe_identifier
+from app.schemas.analytics import Coverage
 
 MAX_SQL_CHARS = 12_000
 MAX_AST_NODES = 500
@@ -31,6 +36,8 @@ class ScopedQuery:
     source_id: str
     resource_ids: tuple[str, ...]
     max_rows: int
+    output_names: tuple[str, ...]
+    aggregate_expression: bool
 
 
 def _reject() -> ValueError:
@@ -116,7 +123,13 @@ def validate_scoped_select(
             raise _reject()
     # Unique output keys are necessary for a row-dictionary representation.
     outputs = [selection.alias_or_name for selection in stmt.selects]
-    if not outputs or any(not output for output in outputs) or len(set(outputs)) != len(outputs):
+    if (
+        not outputs or any(not safe_identifier(output) for output in outputs)
+        or len(set(outputs)) != len(outputs)
+    ):
+        raise _reject()
+    # A non-column expression must carry an explicit stable output alias.
+    if any(not isinstance(item, (exp.Column, exp.Alias)) for item in stmt.selects):
         raise _reject()
     limit = stmt.args.get("limit")
     requested = max_rows
@@ -131,5 +144,57 @@ def validate_scoped_select(
             raise _reject()
     else:
         stmt = stmt.limit(max_rows)
-    return ScopedQuery(stmt.sql(dialect="postgres"), catalog.source_id,
-                       (view.grant.entry_id,), requested)
+    return ScopedQuery(
+        stmt.sql(dialect="postgres"), catalog.source_id, (view.grant.entry_id,),
+        requested, tuple(outputs), stmt.find(exp.AggFunc) is not None,
+    )
+
+
+def _observed_kind(values: list[Any]) -> ColumnKind:
+    present = [value for value in values if value is not None]
+    if not present:
+        return "unknown"
+    if all(type(value) is bool for value in present):
+        return "boolean"
+    if all(type(value) in (int, float, Decimal) for value in present):
+        return "decimal" if any(isinstance(value, Decimal) for value in present) else "number"
+    if all(isinstance(value, datetime) for value in present):
+        return "datetime"
+    if all(type(value) is date for value in present):
+        return "date"
+    if all(isinstance(value, str) for value in present):
+        return "text"
+    return "unknown"
+
+
+def describe_scoped_rows(
+    query: ScopedQuery, rows: list[dict[str, Any]], *,
+    returned_columns: tuple[str, ...], rows_truncated: bool | None,
+) -> DatasetMeta:
+    """Bind actual cursor output to the validated query's resource provenance.
+
+    The future trusted connector supplies actual column names and the execution
+    sentinel. No units, business dimensions, or underlying view grain are inferred.
+    This helper does not establish freshness or revalidate resource grants.
+    """
+    if returned_columns != query.output_names or len(rows) > query.max_rows:
+        raise _reject()
+    if any(not isinstance(row, dict) or set(row) != set(returned_columns) for row in rows):
+        raise _reject()
+    if rows_truncated is not None and type(rows_truncated) is not bool:
+        raise _reject()
+    coverage: Coverage = (
+        "truncated" if rows_truncated is True
+        else "complete_for_query" if rows_truncated is False else "unknown"
+    )
+    return DatasetMeta(
+        source_id=query.source_id, resource_ids=list(query.resource_ids),
+        columns=[
+            ColumnMeta(name=name, label=name, kind=_observed_kind([row[name] for row in rows]))
+            for name in returned_columns
+        ],
+        returned_rows=len(rows), coverage=coverage,
+        scope_description="صفوف الاستعلام المقيد فقط، لا إجمالي المؤسسة",
+        # Absence of a query aggregate does not prove a raw source view.
+        is_aggregated=True if query.aggregate_expression else None,
+    )

@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from app.agents.contracts import AuthorizationContext, ViewGrant
 from app.agents.execution_plan import ExecutionPlan
 from app.agents.sql_catalog import CatalogEntry
-from app.services.ingestion.exceptions import TenantIsolationError
+from app.services.ingestion.exceptions import TenantIsolationError, TenantScopeError
 from app.services.ingestion.models import SearchHit
 from app.services.ingestion.pgvector_index import PgVectorDocumentIndex
 from app.services.ingestion.tenant_scope import TenantScope, validate_tenant_id
@@ -44,7 +44,11 @@ def require_scope(context: AuthorizationContext, *permissions: str) -> None:
     if not isinstance(context, AuthorizationContext):
         raise _deny()
     principal = context.principal
-    if validate_tenant_id(principal.tenant_id) != principal.tenant_id:
+    try:
+        canonical = validate_tenant_id(principal.tenant_id)
+    except TenantScopeError:
+        raise _deny() from None
+    if canonical != principal.tenant_id:
         raise _deny()
     authorizer = TenantPermissionAuthorizer()
     for permission in permissions:
@@ -138,8 +142,9 @@ def resolve_scoped_catalog(
             allowed_classifications=sorted({grant.classification for grant in grants}),
             allowed_entry_ids=sorted(by_id),
         )
-    except Exception as exc:
-        raise _deny() from exc
+    except Exception:
+        # Do not attach connection diagnostics to public authorization errors.
+        raise _deny() from None
 
     resolved: dict[str, ScopedView] = {}
     for entry in entries:
@@ -160,6 +165,11 @@ def resolve_scoped_catalog(
         except (ValueError, TypeError, AttributeError) as exc:
             raise _deny() from exc
         if not all(safe_identifier(column.name) for column in catalog.columns):
+            raise _deny()
+        raw_columns = entry.metadata_payload.get("columns") or []
+        if len(raw_columns) != len(catalog.columns):
+            # The legacy builder may deduplicate invalid column metadata; the
+            # scoped path rejects it rather than silently changing the schema.
             raise _deny()
         resolved[entry.entry_id] = ScopedView(
             grant, replace(catalog, view=entry.schema_qualified_name),

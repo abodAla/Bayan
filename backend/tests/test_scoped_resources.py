@@ -1,6 +1,7 @@
 """Grant-aware preparation tests. Never open a real institutional source."""
 
 from dataclasses import replace
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
@@ -19,7 +20,7 @@ from app.agents.scoped_resources import (
     resolve_scoped_catalog,
     search_scoped_documents,
 )
-from app.agents.scoped_sql import validate_scoped_select
+from app.agents.scoped_sql import describe_scoped_rows, validate_scoped_select
 from app.services.ingestion.exceptions import TenantIsolationError
 from app.services.ingestion.models import SearchHit
 from app.services.onboarding.governance.identity import AuthorizationError, Principal
@@ -229,3 +230,61 @@ def test_document_search_rejects_bad_index_result(field, value):
     index = SimpleNamespace(search=lambda *a, **kw: [SearchHit("p", 0.9, payload)])
     with pytest.raises(TenantIsolationError):
         search_scoped_documents(context(), index, [1.0, 0.0])
+
+
+
+def test_metadata_bound_to_actual_cursor_rows_and_resource(scoped):
+    query = validate_scoped_select(
+        "SELECT branch, SUM(amount) AS total FROM approved.v_sales GROUP BY branch",
+        scoped,
+    )
+    meta = describe_scoped_rows(
+        query, [{"branch": "أ", "total": Decimal("12.30")}],
+        returned_columns=("branch", "total"), rows_truncated=False,
+    )
+    assert meta.source_id == "source-a" and meta.resource_ids == ["granted-id"]
+    assert meta.returned_rows == 1
+    assert meta.coverage == "complete_for_query" and meta.is_aggregated is True
+    assert [(c.name, c.kind, c.unit) for c in meta.columns] == [
+        ("branch", "text", None), ("total", "decimal", None),
+    ]
+
+
+def test_metadata_never_guesses_grain_or_completeness(scoped):
+    query = validate_scoped_select("SELECT amount FROM approved.v_sales", scoped)
+    meta = describe_scoped_rows(
+        query, [{"amount": None}], returned_columns=("amount",), rows_truncated=None,
+    )
+    assert meta.is_aggregated is None and meta.coverage == "unknown"
+    assert meta.columns[0].kind == "unknown"
+    empty = describe_scoped_rows(
+        query, [], returned_columns=("amount",), rows_truncated=False,
+    )
+    assert empty.returned_rows == 0
+
+
+def test_metadata_rejects_mismatched_cursor_keys_or_limit(scoped):
+    query = validate_scoped_select("SELECT amount FROM approved.v_sales LIMIT 1", scoped)
+    with pytest.raises(ValueError):
+        describe_scoped_rows(
+            query, [{"wrong": 1}], returned_columns=("wrong",), rows_truncated=False,
+        )
+    with pytest.raises(ValueError):
+        describe_scoped_rows(
+            query, [{"amount": 1}, {"amount": 2}],
+            returned_columns=("amount",), rows_truncated=False,
+        )
+    with pytest.raises(ValueError):
+        describe_scoped_rows(
+            query, [{"amount": 1, "hidden": 2}],
+            returned_columns=("amount",), rows_truncated=False,
+        )
+
+
+def test_duplicate_semantic_column_metadata_is_not_silently_deduplicated():
+    data = {"columns": [
+        {"name": "amount", "data_type": "numeric"},
+        {"name": "amount", "data_type": "numeric"},
+    ]}
+    with pytest.raises(AuthorizationError):
+        resolve_scoped_catalog(context(), memory_repo(entry(metadata_payload=data)))
