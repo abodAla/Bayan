@@ -52,8 +52,12 @@ _POLICY_DATA = re.compile(
     r"|(?:الغرامة|الغرامه|التكلفة|التكلفه)\s+التقديرية"
     r"|(?:الشحنات|الطلبات)\s+المخالفة"
 )
+_OUTLIER = re.compile(
+    r"شذوذ|شاذ[هة]|شاذ[هة]؟|قيم\s+متطرف[هة]|قيم\s+غير\s+معتاد[هة]|"
+    r"اكتشف\s+الانحرافات|outlier|anomal(?:y|ies)|\biqr\b"
+)
 _ANALYSIS = re.compile(
-    r"قارن|مقارن[هة]|تحليل|حلل|اتجاه|تطور|تغير|شذوذ|قيم\s+شاذة|"
+    r"قارن|مقارن[هة]|تحليل|حلل|اتجاه|تطور|تغير|"
     r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني|توزيع\s+احصائي|"
     r"لماذا|السبب|نمو\s+|نسبة\s+التغير|نسبة\s+مساهمة|حصة\s+كل|"
     r"نسبة\s+كل|النسب\s+المئوية|correlation|trend|outlier"
@@ -86,8 +90,13 @@ def hybrid_requested(text: str) -> bool:
     return bool(_POLICY.search(normalized) and _POLICY_DATA.search(normalized))
 
 
+def outlier_requested(text: str) -> bool:
+    return bool(_OUTLIER.search(normalize_intent(text)))
+
+
 def analysis_requested(text: str) -> bool:
-    return bool(_ANALYSIS.search(normalize_intent(text)))
+    normalized = normalize_intent(text)
+    return bool(_ANALYSIS.search(normalized) or _OUTLIER.search(normalized))
 
 
 def report_requested(text: str) -> bool:

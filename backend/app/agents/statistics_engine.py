@@ -20,8 +20,9 @@ from app.agents.comparison_engine import (
     is_dimension_column,
 )
 from app.agents.contracts import DatasetMeta
-from app.agents.intent_rules import normalize_intent
+from app.agents.intent_rules import normalize_intent, outlier_requested
 from app.agents.numeric_precision import decimal_text
+from app.agents.outlier_engine import OutlierSeries, detect_outliers
 from app.schemas.analytics import (
     AnalysisPayload,
     Coverage,
@@ -63,8 +64,6 @@ _ADDITIVE = re.compile(
 )
 _COMPARE = re.compile(r"قارن|مقارن[هة]|فرق|فارق")
 _DEFERRED = (
-    (re.compile(r"شذوذ|شاذ[هة]|outlier"),
-     "outlier_pending", "كشف القيم الشاذة ليس جزءًا من الإحصاء الوصفي الحالي."),
     (re.compile(r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني"),
      "chart_pending", "تم حساب الإحصاءات؛ إنشاء الرسوم البيانية مرحلة مستقلة."),
     (re.compile(r"ارتباط|علاقة\s+بين|correlation|انحدار"),
@@ -331,6 +330,8 @@ def describe_dataset(
     comparison_requested = bool(_COMPARE.search(normalized_question))
     parts: list[str] = []
     series: list[MeasureSeries] = []
+    outlier_series: list[OutlierSeries] = []
+    wants_outliers = outlier_requested(question)
     processed = 0
     for index, name in enumerate(names, start=1):
         column = columns.get(name)
@@ -361,8 +362,9 @@ def describe_dataset(
             continue
 
         values: list[Decimal] = []
+        observations: list[tuple[int, Decimal]] = []
         missing = invalid = 0
-        for raw in raw_values:
+        for row_number, raw in enumerate(raw_values, start=1):
             if raw is None:
                 missing += 1
                 continue
@@ -371,6 +373,8 @@ def describe_dataset(
                 invalid += 1
             else:
                 values.append(value)
+                if wants_outliers:
+                    observations.append((row_number, value))
         valid = len(values)
         measure_scope = f"{scope}؛ {valid} قيمة صالحة من {n} في {label}"
         for suffix, title, count in (
@@ -433,6 +437,11 @@ def describe_dataset(
                 values=tuple(values) if valid == n else (),
                 additive=mode == "additive" and allow_sum,
             ))
+        if wants_outliers:
+            outlier_series.append(OutlierSeries(
+                index=index, label=label, unit=unit, observations=tuple(observations),
+                comparable=allow_mean, scope=measure_scope,
+            ))
         if valid and len(parts) < MAX_SUMMARY_MEASURES:
             lookup = {m.operation: m.value for m in computed}
             details = [
@@ -458,6 +467,12 @@ def describe_dataset(
     for warning in comparisons.warnings:
         warn(warning.code, warning.message)
 
+    outlier_result = detect_outliers(outlier_series, coverage) if wants_outliers else None
+    if outlier_result is not None:
+        metrics.extend(outlier_result.metrics)
+        for warning in outlier_result.warnings:
+            warn(warning.code, warning.message)
+
     for pattern, code, message in _DEFERRED:
         if pattern.search(normalized_question):
             warn(code, message)
@@ -471,11 +486,16 @@ def describe_dataset(
         summary = header + "\nلم تتوفر قياسات رقمية يمكن تحليلها."
     if comparisons.summary:
         summary += "\n" + "\n".join(comparisons.summary)
+    if outlier_result is not None and outlier_result.summary:
+        summary += "\n" + "\n".join(outlier_result.summary)
     if coverage != "complete_for_query":
         summary += "\nالنتائج مقصورة على الصفوف المتاحة ولا يجوز تعميمها."
     if warnings:
         summary += "\nتنبيه: " + " ".join(w.message for w in warnings)
     return StatisticalResult(
-        AnalysisPayload(summary=summary, metrics=metrics, coverage=coverage),
+        AnalysisPayload(
+            summary=summary, metrics=metrics, coverage=coverage,
+            outliers=outlier_result.outliers if outlier_result is not None else [],
+        ),
         warnings, "partial" if warnings else "success",
     )
