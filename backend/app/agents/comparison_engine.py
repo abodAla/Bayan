@@ -165,7 +165,7 @@ def _period(value: object) -> tuple[str, int, str] | None:
     return None
 
 
-def _dimension(
+def resolve_dimension(
     rows: list[dict[str, Any]], metadata: DatasetMeta | None, temporal: bool,
 ) -> Dimension | None:
     columns = {col.name: col for col in metadata.columns} if metadata else {}
@@ -206,11 +206,11 @@ def _dimension(
     return Dimension(name, clean, tuple(range(len(rows))), None)
 
 
-def _other_dimensions_vary(
-    rows: list[dict[str, Any]], dimension: Dimension, series: list[MeasureSeries],
+def other_dimensions_vary(
+    rows: list[dict[str, Any]], dimension: Dimension, measure_columns: set[str],
 ) -> bool:
     """Do not compare different currencies, segments or unidentified dimensions."""
-    ignored = {dimension.column, *(measure.column for measure in series)}
+    ignored = {dimension.column, *measure_columns}
     for name in rows[0]:
         if name in ignored:
             continue
@@ -220,7 +220,7 @@ def _other_dimensions_vary(
     return False
 
 
-def _grouped_additive_query(sql: str, dimension: str, measure: str) -> bool:
+def grouped_additive_query(sql: str, dimension: str, measure: str) -> bool:
     """Recognize one simple GROUP BY column and direct SUM/COUNT projection.
 
     This is syntax-based evidence of returned groups, not proof of source
@@ -307,11 +307,11 @@ def compare_dataset(
             warn("comparison_insufficient_data", "يلزم صفان على الأقل لحساب المقارنة أو النسبة.")
         return result
 
-    dimension = _dimension(rows, metadata, temporal)
+    dimension = resolve_dimension(rows, metadata, temporal)
     if dimension is None and not temporal:
         # A comparison can use an actual time dimension even if the question
         # says only "compare"; a share by period need not request growth.
-        ordered_dimension = _dimension(rows, metadata, True)
+        ordered_dimension = resolve_dimension(rows, metadata, True)
         if ordered_dimension is not None:
             dimension = ordered_dimension
             temporal = compare
@@ -331,7 +331,7 @@ def compare_dataset(
     if len(rows) > MAX_COMPARISON_GROUPS:
         warn("comparison_group_limit", "عدد الفئات يتجاوز حد المقارنة التفصيلية؛ لم تُختصر العينة.")
         return result
-    if _other_dimensions_vary(rows, dimension, series):
+    if other_dimensions_vary(rows, dimension, {measure.column for measure in series}):
         warn(
             "comparison_mixed_dimensions",
             "توجد أبعاد أو وحدات أخرى متغيرة؛ تعذر إجراء مقارنة أحادية متجانسة.",
@@ -430,7 +430,7 @@ def compare_dataset(
                     )
 
             if share:
-                if not measure.additive or not _grouped_additive_query(
+                if not measure.additive or not grouped_additive_query(
                     sql_query, dimension.column, measure.column
                 ):
                     warn(

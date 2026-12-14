@@ -13,6 +13,7 @@ from typing import Any, Literal
 import sqlglot
 from sqlglot import exp
 
+from app.agents.chart_engine import ChartMeasure, build_charts
 from app.agents.comparison_engine import (
     MeasureSeries,
     compare_dataset,
@@ -64,8 +65,6 @@ _ADDITIVE = re.compile(
 )
 _COMPARE = re.compile(r"قارن|مقارن[هة]|فرق|فارق")
 _DEFERRED = (
-    (re.compile(r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني"),
-     "chart_pending", "تم حساب الإحصاءات؛ إنشاء الرسوم البيانية مرحلة مستقلة."),
     (re.compile(r"ارتباط|علاقة\s+بين|correlation|انحدار"),
      "association_pending", "لم يُحسب الارتباط أو الانحدار في هذه المرحلة."),
     (re.compile(r"لماذا|السبب|اسباب|تنبؤ|توقع"),
@@ -331,6 +330,7 @@ def describe_dataset(
     parts: list[str] = []
     series: list[MeasureSeries] = []
     outlier_series: list[OutlierSeries] = []
+    chart_measures: list[ChartMeasure] = []
     wants_outliers = outlier_requested(question)
     processed = 0
     for index, name in enumerate(names, start=1):
@@ -363,12 +363,15 @@ def describe_dataset(
 
         values: list[Decimal] = []
         observations: list[tuple[int, Decimal]] = []
+        chart_values: list[Decimal | None] = []
         missing = invalid = 0
         for row_number, raw in enumerate(raw_values, start=1):
             if raw is None:
                 missing += 1
+                chart_values.append(None)
                 continue
             value = _decimal_value(raw)
+            chart_values.append(value)
             if value is None:
                 invalid += 1
             else:
@@ -437,6 +440,11 @@ def describe_dataset(
                 values=tuple(values) if valid == n else (),
                 additive=mode == "additive" and allow_sum,
             ))
+        if mode != "unknown" and valid:
+            chart_measures.append(ChartMeasure(
+                index=index, column=name, label=label, unit=unit,
+                values=tuple(chart_values), additive=mode == "additive" and allow_sum,
+            ))
         if wants_outliers:
             outlier_series.append(OutlierSeries(
                 index=index, label=label, unit=unit, observations=tuple(observations),
@@ -473,6 +481,13 @@ def describe_dataset(
         for warning in outlier_result.warnings:
             warn(warning.code, warning.message)
 
+    chart_result = build_charts(
+        rows, chart_measures, question=question, metadata=meta,
+        coverage=coverage, sql_query=sql_query,
+    )
+    for warning in chart_result.warnings:
+        warn(warning.code, warning.message)
+
     for pattern, code, message in _DEFERRED:
         if pattern.search(normalized_question):
             warn(code, message)
@@ -488,6 +503,8 @@ def describe_dataset(
         summary += "\n" + "\n".join(comparisons.summary)
     if outlier_result is not None and outlier_result.summary:
         summary += "\n" + "\n".join(outlier_result.summary)
+    if chart_result.summary:
+        summary += "\n" + "\n".join(chart_result.summary)
     if coverage != "complete_for_query":
         summary += "\nالنتائج مقصورة على الصفوف المتاحة ولا يجوز تعميمها."
     if warnings:
@@ -495,6 +512,7 @@ def describe_dataset(
     return StatisticalResult(
         AnalysisPayload(
             summary=summary, metrics=metrics, coverage=coverage,
+            charts=chart_result.charts,
             outliers=outlier_result.outliers if outlier_result is not None else [],
         ),
         warnings, "partial" if warnings else "success",

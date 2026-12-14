@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from app.agents.contracts import OutputFormat
+from app.schemas.analytics import ChartType
 
 _TRANSLATION = str.maketrans(
     "أإآٱى٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹",
@@ -56,6 +57,17 @@ _OUTLIER = re.compile(
     r"شذوذ|شاذ[هة]?|قيم\s+(?:ال)?متطرف[هة]|قيم\s+غير\s+(?:ال)?معتاد[هة]|"
     r"اكتشف\s+الانحرافات|outlier|anomal(?:y|ies)|\biqr\b"
 )
+_CHART_TYPES: dict[ChartType, re.Pattern[str]] = {
+    "line": re.compile(r"(?:رسم|مخطط|بياني)\s+(?:خطي|الخط[ي]?)|\bline\s+chart\b"),
+    "bar": re.compile(r"اعمد[هة]|(?:رسم|مخطط)\s+(?:شريطي|شريطيه)|\bbar\s+chart\b"),
+    "pie": re.compile(r"دائري|دائريه|\bpie\s+chart\b"),
+    "scatter": re.compile(r"مبعثر|تشتت|مخطط\s+نقطي|\bscatter(?:\s+plot)?\b"),
+    "histogram": re.compile(r"مدرج\s+تكراري|توزيع\s+تكراري|\bhistogram\b"),
+}
+_CHART = re.compile(
+    r"رسم[ا]?\s+بياني[ا]?|رسوم\s+بياني[هة]|مخطط[ا]?\s+بياني[ا]?|"
+    r"ارسم|تصوير\s+بياني|\bcharts?\b|\bplot\b"
+)
 _ANALYSIS = re.compile(
     r"قارن|مقارن[هة]|تحليل|حلل|اتجاه|تطور|تغير|"
     r"رسم\s+بياني|رسوم\s+بيانية|مخطط\s+بياني|توزيع\s+احصائي|"
@@ -94,9 +106,20 @@ def outlier_requested(text: str) -> bool:
     return bool(_OUTLIER.search(normalize_intent(text)))
 
 
+def chart_preferences(text: str) -> tuple[ChartType, ...]:
+    normalized = normalize_intent(text)
+    return tuple(kind for kind, pattern in _CHART_TYPES.items() if pattern.search(normalized))
+
+
+def chart_requested(text: str) -> bool:
+    return bool(_CHART.search(normalize_intent(text)) or chart_preferences(text))
+
+
 def analysis_requested(text: str) -> bool:
     normalized = normalize_intent(text)
-    return bool(_ANALYSIS.search(normalized) or _OUTLIER.search(normalized))
+    return bool(
+        _ANALYSIS.search(normalized) or _OUTLIER.search(normalized) or chart_requested(text)
+    )
 
 
 def report_requested(text: str) -> bool:
