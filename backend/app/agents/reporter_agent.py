@@ -10,6 +10,8 @@
 import time
 from typing import Any
 
+from app.agents.intent_rules import report_requested
+from app.agents.report_builder import build_structured_report
 from app.agents.state import AgentState
 from app.core.config import get_settings
 from app.core.logging import logger
@@ -146,6 +148,29 @@ def _llm_synthesis(state: AgentState, fallback_answer: str) -> str:
 def reporter_agent_node(state: AgentState) -> dict:
     """عقدة المُعِدّ — تجميع وصياغة الإجابة النهائية الموثّقة."""
     started = time.perf_counter()
+    wants_report = (
+        state.get("intent") == "report"
+        or state.get("output_format") not in (None, "chat")
+        or report_requested(state.get("question", ""))
+    )
+    if wants_report:
+        built = build_structured_report(state)
+        return {
+            "report": built.report,
+            "answer": built.answer,
+            "result_status": built.status,
+            "warnings": built.new_warnings,
+            "agent_trace": [{
+                "agent": REPORTER_AGENT_NAME,
+                "note": (
+                    "تجميع التقرير من الأدلة الفعلية والمؤشرات المنظمة"
+                    if built.report is not None else "لم تتوفر أدلة كافية لإنشاء التقرير"
+                ),
+                "status": "done" if built.report is not None else "skipped",
+                "duration_ms": int((time.perf_counter() - started) * 1000),
+            }],
+        }
+
     fallback_answer, note = _deterministic_synthesis(state)
     final_answer = fallback_answer
 
@@ -159,12 +184,9 @@ def reporter_agent_node(state: AgentState) -> dict:
         state.get("error") or state.get("result_status") == "partial"
         or state.get("rows_truncated")
     )
-    report_pending = state.get("intent") == "report" or state.get("output_format") not in (
-        None, "chat"
-    )
     if (
         get_settings().llm_provider.strip().lower() != "mock"
-        and has_substance and not missing_policy and not incomplete and not report_pending
+        and has_substance and not missing_policy and not incomplete
         and state.get("analysis") is None  # never let the model rewrite computed numbers
     ):
         try:
@@ -187,13 +209,6 @@ def reporter_agent_node(state: AgentState) -> dict:
                 code="missing_policy_evidence",
                 message="توقف الاستعلام لأن المعيار اللائحي اللازم غير كافٍ.",
             )]
-    if report_pending and has_substance and not missing_policy:
-        message = "تم إحضار الأدلة، لكن إنشاء التقرير المنظم أو ملف التصدير لم يكتمل بعد."
-        update["result_status"] = "partial"
-        update.setdefault("warnings", []).append(
-            WarningItem(code="report_unavailable", message=message)
-        )
-        final_answer = f"{final_answer}\n\n{message}".strip()
     return {
         **update,
         "answer": final_answer,
