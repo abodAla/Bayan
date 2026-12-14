@@ -184,12 +184,9 @@ def test_oversized_coordinates_not_silently_sampled():
 
 
 @pytest.mark.parametrize("value", [
-    Decimal("9007199254740993"), Decimal("0.123456789123456789"), Decimal("1E-400"),
+    Decimal("9007199254740993"), Decimal("0.123456789123456789"),
 ])
 def test_precision_sensitive_values_never_become_false_chart_coordinates(value):
-    if value == Decimal("1E-400"):
-        # Existing input precision policy rejects this before chart generation.
-        return
     result = _analyze(
         [{"branch": "أ", "amount": value}, {"branch": "ب", "amount": 1}],
         "مخطط أعمدة", "SELECT branch, amount FROM v",
@@ -200,6 +197,23 @@ def test_precision_sensitive_values_never_become_false_chart_coordinates(value):
         m.value for m in result.analysis.metrics
         if m.id == ("measure-2-max" if value > 1 else "measure-2-min")
     ))
+
+
+def test_out_of_policy_numeric_values_remain_missing_in_chart():
+    result = _analyze(
+        [{"branch": "أ", "amount": Decimal("1E-400")}, {"branch": "ب", "amount": 1}],
+        "مخطط أعمدة", "SELECT branch, amount FROM v",
+    )
+    assert "invalid_numeric_values" in _codes(result)
+    [chart] = result.analysis.charts
+    assert chart.series[0].values == [None, 1.0]
+
+
+def test_markup_like_measure_alias_is_not_copied_into_chart():
+    rows = [{"branch": "أ", "<x>": 1}, {"branch": "ب", "<x>": 2}]
+    result = _analyze(rows, "مخطط أعمدة", 'SELECT branch, amount AS "<x>" FROM v')
+    assert not result.analysis.charts
+    assert "chart_unsafe_labels" in _codes(result)
 
 
 def test_chart_keeps_each_measure_on_its_own_axis():

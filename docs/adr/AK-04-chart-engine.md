@@ -36,7 +36,8 @@ existing analysis.charts field using the approved UI library.
   round-trip to the original Decimal using the shortest float representation.
   Even then they are display approximations. Exact MetricItem strings remain
   authoritative. Unsafe numbers are not clipped. No executable JS/HTML from
-  SQL or a model. Reject markup-like category values; frontend must escape text.
+  SQL or a model. Reject markup-like axis/category values and control characters;
+  frontend must escape text.
 - Optional automatic charts do not alter success status if a chart cannot be
   produced. Explicit requests with unmet chart requirements produce warnings
   and partial status, preserving the available numerical results.

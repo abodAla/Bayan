@@ -7,6 +7,7 @@ are display numbers in the bounded JSON contract.
 
 import math
 import re
+import unicodedata
 from dataclasses import dataclass
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from typing import Any
@@ -61,7 +62,7 @@ class ChartResult:
 
 def _display_value(value: Decimal) -> float:
     """Do not silently clip, overflow, underflow, or collapse significant digits."""
-    if not value.is_finite() or abs(value) > MAX_SAFE_NUMBER:
+    if not value.is_finite() or value.copy_abs() > MAX_SAFE_NUMBER:
         raise ValueError("Value exceeds chart number domain")
     number = float(value)
     if not math.isfinite(number) or Decimal(str(number)) != value:
@@ -73,13 +74,17 @@ def _axis(measure: ChartMeasure) -> str:
     return f"{measure.label} ({measure.unit})" if measure.unit else measure.label
 
 
-def _safe_dimension(dimension: Dimension) -> bool:
-    # Payloads contain text only. Reject angle brackets rather than copying
-    # markup-like category labels. Actual UI must still escape all text.
-    return all(
-        len(label) <= MAX_LABEL_LENGTH and "<" not in label and ">" not in label
-        for label in dimension.labels
+def _safe_text(text: str) -> bool:
+    # Actual UI must still escape all text, including SQL-derived axis titles.
+    return bool(
+        text.strip() and len(text) <= MAX_LABEL_LENGTH
+        and "<" not in text and ">" not in text
+        and not any(unicodedata.category(char).startswith("C") for char in text)
     )
+
+
+def _safe_dimension(dimension: Dimension) -> bool:
+    return _safe_text(dimension.column) and all(_safe_text(label) for label in dimension.labels)
 
 
 def _histogram(measure: ChartMeasure) -> ChartPayload | None:
@@ -202,6 +207,11 @@ def build_charts(
         if explicit and not any(item.code == code for item in result.warnings):
             result.warnings.append(WarningItem(code=code, message=message))
 
+    # Do not replace an invalid scatter axis with another measure or silently
+    # alter axis/category text. The frontend must also use escaped text nodes.
+    if any(not _safe_text(_axis(measure)) for measure in measures):
+        warn("chart_unsafe_labels", "توجد تسميات محاور غير صالحة؛ لم يُنشأ الرسم.")
+        return result
     if not measures:
         warn("chart_no_measures", "لا توجد مقاييس رقمية موثوقة لإنتاج رسم بياني.")
         return result
