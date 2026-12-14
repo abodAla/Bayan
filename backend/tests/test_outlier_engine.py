@@ -164,7 +164,7 @@ def test_identifier_and_private_labels_are_not_used_for_flags():
 
 @pytest.mark.parametrize("question", [
     "اكتشف القيم الشاذة", "اكتشف القيم المتطرفة في المبيعات", "اعرض IQR للمبالغ",
-    "اكتشف الانحرافات في الإيرادات",
+    "اكتشف الانحرافات في الإيرادات", "حدد القيم غير المعتادة في المصروفات",
 ])
 def test_supervisor_routes_outlier_requests(monkeypatch, question):
     monkeypatch.setattr(
