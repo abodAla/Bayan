@@ -1,26 +1,46 @@
-"""Analyst boundary — Sprint 3 routing is ready; computations are a separate task.
+"""Analyst node — deterministic descriptive statistics over acquired SQL evidence."""
 
-Do not generate fake metrics or replace SQL evidence with a placeholder claim.
-The next analytical-engine commit will implement deterministic calculations.
-"""
+import time
 
 from app.agents.state import AgentState
-from app.schemas.analytics import WarningItem
+from app.agents.statistics_engine import describe_dataset
 
 ANALYST_AGENT_NAME = "analyst_agent"
 
 
 def analyst_agent_node(state: AgentState) -> dict:
-    """Preserve available evidence while explicitly marking analysis unavailable."""
-    prior = state.get("answer") or ""
-    message = "تم جلب البيانات، لكن التحليل الإحصائي التفصيلي لم يكتمل بعد."
+    """Calculate from actual SQL values; never query a database or call a model."""
+    started = time.perf_counter()
+    if state.get("error") or state.get("result_status") in ("refused", "failed", "clarification"):
+        return {
+            "agent_trace": [{
+                "agent": ANALYST_AGENT_NAME, "note": "تجاوز التحليل لعدم صلاحية مسار البيانات",
+                "status": "skipped", "duration_ms": 0,
+            }],
+        }
+    result = describe_dataset(
+        state.get("query_results") or [],
+        question=state.get("resolved_question") or state.get("question", ""),
+        metadata=state.get("data_metadata"),
+        rows_truncated=state.get("rows_truncated"),
+        sql_query=state.get("sql_query") or "",
+    )
+    answer = (
+        result.analysis.summary if result.analysis is not None
+        else "لا توجد صفوف مسترجعة لإجراء التحليل الإحصائي."
+    )
     return {
-        "answer": f"{prior}\n\n{message}".strip(),
-        "result_status": "partial",
-        "warnings": [WarningItem(code="analysis_unavailable", message=message)],
+        "analysis": result.analysis,
+        "answer": answer,
+        "result_status": result.status,
+        "warnings": result.warnings,
         "agent_trace": [{
             "agent": ANALYST_AGENT_NAME,
-            "note": "محرك الحساب والتحليل غير منفذ بعد؛ حفظ نتائج الاستعلام",
-            "status": "skipped",
+            "note": (
+                f"حساب حتمي: {len(result.analysis.metrics)} مؤشرًا من الصفوف المسترجعة"
+                if result.analysis is not None else "لا توجد صفوف للتحليل"
+            ),
+            "status": "done" if result.analysis is not None else "skipped",
+            "duration_ms": int((time.perf_counter() - started) * 1000),
         }],
     }

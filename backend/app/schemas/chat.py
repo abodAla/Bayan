@@ -2,6 +2,7 @@
 
 import datetime
 import decimal
+import math
 import uuid
 from typing import Any, Literal, Self
 
@@ -93,12 +94,17 @@ TABLE_DISPLAY_MAX_ROWS = 50
 
 def _json_safe(value: Any) -> Any:
     """تحويل قيمة قاعدة بيانات إلى قيمة JSON آمنة للبث والعرض."""
-    if value is None or isinstance(value, (bool, int, float, str)):
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, datetime.datetime | datetime.date | datetime.time):
         return value.isoformat()
     if isinstance(value, decimal.Decimal):
-        return float(value)
+        if not value.is_finite():
+            return None
+        converted = float(value)
+        return converted if math.isfinite(converted) else None
     if isinstance(value, uuid.UUID | bytes | bytearray):
         return str(value)
     return str(value)

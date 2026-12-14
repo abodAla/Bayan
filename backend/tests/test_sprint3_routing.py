@@ -108,10 +108,14 @@ def test_compiled_analysis_flow(monkeypatch, question, expected):
     monkeypatch.setattr(graph, "rag_agent_node", _fake_rag)
     state = graph.build_graph().invoke({"question": question})
     assert [entry["agent"] for entry in state["agent_trace"]] == expected
-    assert state["result_status"] == "partial"  # honest until the analytic engine exists
+    # The fake SQL gives just one row, without verified coverage or expression metadata.
+    assert state["result_status"] == "partial"
     assert state["query_results"]
-    assert "التحليل الإحصائي التفصيلي لم يكتمل" in state["answer"]
-    assert project_chat_result(state)["warnings"][0]["code"] == "analysis_unavailable"
+    assert state["analysis"].metrics
+    assert "التحليل الإحصائي الوصفي" in state["answer"]
+    projected = project_chat_result(state)
+    assert projected["analysis"]["metrics"][0]["value"] == "1"
+    assert "unknown_coverage" in {w["code"] for w in projected["warnings"]}
 
 
 @pytest.mark.parametrize("error", [None, "db_unavailable"])

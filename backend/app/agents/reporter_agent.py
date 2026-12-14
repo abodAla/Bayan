@@ -165,6 +165,7 @@ def reporter_agent_node(state: AgentState) -> dict:
     if (
         get_settings().llm_provider.strip().lower() != "mock"
         and has_substance and not missing_policy and not incomplete and not report_pending
+        and state.get("analysis") is None  # never let the model rewrite computed numbers
     ):
         try:
             final_answer = _llm_synthesis(state, fallback_answer)
