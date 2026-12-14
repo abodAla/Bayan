@@ -13,7 +13,12 @@ from typing import Any, Literal
 import sqlglot
 from sqlglot import exp
 
-from app.agents.comparison_engine import MeasureSeries, compare_dataset
+from app.agents.comparison_engine import (
+    MeasureSeries,
+    compare_dataset,
+    incompatible_units,
+    is_dimension_column,
+)
 from app.agents.contracts import DatasetMeta
 from app.agents.intent_rules import normalize_intent
 from app.agents.numeric_precision import decimal_text
@@ -308,6 +313,19 @@ def describe_dataset(
             warnings, "partial",
         )
 
+    if incompatible_units(rows, meta):
+        warn(
+            "mixed_measure_units",
+            "توجد وحدات أو عملات مختلفة أو غير محددة؛ حُجبت الحسابات العابرة للصفوف.",
+        )
+        return StatisticalResult(
+            AnalysisPayload(
+                summary=f"أُعيد {n} صفًا بوحدات غير متجانسة؛ لم تُجمع أو تُقارن قيمها.",
+                metrics=metrics, coverage=coverage,
+            ),
+            warnings, "partial",
+        )
+
     sql_modes = _sql_modes(sql_query)
     normalized_question = normalize_intent(question)
     comparison_requested = bool(_COMPARE.search(normalized_question))
@@ -320,7 +338,10 @@ def describe_dataset(
         unit = column.unit if column else None
         token = _column_token(name)
         label_token = _column_token(label)
-        if _IDENTIFIER.search(token) or _IDENTIFIER.search(label_token):
+        if (
+            _IDENTIFIER.search(token) or _IDENTIFIER.search(label_token)
+            or is_dimension_column(name, label)
+        ):
             continue
         if column and column.kind not in ("number", "decimal", "unknown"):
             continue

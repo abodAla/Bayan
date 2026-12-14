@@ -196,8 +196,11 @@ def test_mixed_currency_is_not_compared():
         "نسبة التغير",
         "SELECT year, currency, amount FROM v",
     )
-    assert "comparison_mixed_dimensions" in _warnings(result)
-    assert not any(m.operation == "percent_change" for m in result.analysis.metrics)
+    assert "mixed_measure_units" in _warnings(result)
+    assert len(result.analysis.metrics) == 1
+    assert not any(
+        m.operation in ("sum", "mean", "percent_change") for m in result.analysis.metrics
+    )
 
 
 def test_supervisor_routes_share_to_analyst(monkeypatch):
@@ -206,3 +209,46 @@ def test_supervisor_routes_share_to_analyst(monkeypatch):
     )
     plan = supervisor.plan_request("ما نسبة مساهمة كل فرع من المبيعات؟").plan
     assert plan.steps == ("sql_agent", "analyst_agent", "reporter_agent")
+
+
+def test_comparison_of_periods_without_explicit_growth_keyword():
+    result = _result(
+        [
+            {"period": Decimal("2025"), "amount": 100},
+            {"period": Decimal("2026"), "amount": 125},
+        ],
+        "قارن الإيرادات بين الفترتين",
+        "SELECT period, SUM(amount) AS amount FROM v GROUP BY period",
+    )
+    assert _metrics(result)["compare-2-temporal-percent"].value == "25"
+    assert not any(m.id.startswith("measure-1-") for m in result.analysis.metrics)
+
+
+def test_share_by_period_does_not_imply_temporal_growth():
+    result = _result(
+        [{"month": "2026-01", "amount": 25}, {"month": "2026-02", "amount": 75}],
+        "حصة كل شهر من المبيعات",
+        "SELECT month, SUM(amount) AS amount FROM v GROUP BY month",
+    )
+    assert [m.value for m in result.analysis.metrics if m.operation == "share"] == ["25", "75"]
+    assert not any(m.operation == "percent_change" for m in result.analysis.metrics)
+
+
+def test_generic_percentages_do_not_assume_share_denominator():
+    result = _result(
+        [{"branch": "أ", "amount": 100}, {"branch": "ب", "amount": 200}],
+        "أريد النسب المئوية",
+        "SELECT branch, SUM(amount) AS amount FROM v GROUP BY branch",
+    )
+    assert "ratio_denominator_unspecified" in _warnings(result)
+    assert not any(m.operation == "share" for m in result.analysis.metrics)
+
+
+def test_unknown_currency_does_not_allow_aggregate():
+    result = _result(
+        [{"amount": 10, "currency": None}, {"amount": 20, "currency": "USD"}],
+        "حلل المبالغ",
+        "SELECT amount, currency FROM v",
+    )
+    assert "mixed_measure_units" in _warnings(result)
+    assert len(result.analysis.metrics) == 1

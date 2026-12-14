@@ -31,7 +31,10 @@ MAX_COMPARISON_MEASURES = 4
 MAX_DIMENSION_LABEL = 100
 
 _TEMPORAL = re.compile(r"اتجاه|تطور|نمو|تغير|مقارنة\s+زمنية|trend|growth")
-_SHARE = re.compile(r"نسبة\s+مساهمة|حصة\s+كل|نسبة\s+كل|النسب\s+المئوية|share of")
+_SHARE = re.compile(
+    r"نسبة\s+مساهمة|حصة\s+كل|نسبة\s+كل[^؟?؛.]{0,80}من\s+(?:اجمالي|مجموع)|share of"
+)
+_UNSPECIFIED_RATIO = re.compile(r"نسبة\s+كل|النسب\s+المئوية")
 _COMPARE = re.compile(r"قارن|مقارن[هة]|فرق|فارق")
 _EXPLICIT_GROUPS = re.compile(r"بين\s+|حسب\s+|لكل\s+|كل\s+فرع|كل\s+قسم")
 _TIME_NAMES = {
@@ -47,6 +50,10 @@ _CATEGORY_NAMES = {
     "status", "shipment_status", "order_status", "segment",
     "الفرع", "القسم", "الفئة", "المنطقة", "المدينة", "البرنامج",
     "الكلية", "الجنس", "الحالة", "التصنيف",
+}
+_UNIT_NAMES = {
+    "currency", "currency_code", "currency_id", "unit", "unit_code", "unit_name",
+    "unit_of_measure", "uom", "uom_id", "العملة", "رمز العملة", "وحدة القياس", "الوحدة",
 }
 _YEAR = re.compile(r"[1-9]\d{3}")
 _MONTH = re.compile(r"([1-9]\d{3})-(0[1-9]|1[0-2])")
@@ -85,6 +92,29 @@ def _name(value: str) -> str:
     return normalize_intent(value).replace("-", "_")
 
 
+def is_dimension_column(name: str, label: str) -> bool:
+    """Dimension codes must not accidentally enter arithmetic as measures."""
+    tokens = {_name(name), _name(label)}
+    return bool(tokens & (_TIME_NAMES | _CATEGORY_NAMES | _UNIT_NAMES))
+
+
+def incompatible_units(rows: list[dict[str, Any]], metadata: DatasetMeta | None) -> bool:
+    """A varying/unknown explicit unit column blocks cross-row arithmetic."""
+    columns = {col.name: col for col in metadata.columns} if metadata else {}
+    for name in rows[0]:
+        col = columns.get(name)
+        if not ({_name(name), _name(col.label) if col else ""} & _UNIT_NAMES):
+            continue
+        first = rows[0].get(name)
+        if first is None or isinstance(first, bool) or (
+            isinstance(first, str) and not first.strip()
+        ):
+            return True
+        if any(row.get(name) != first for row in rows[1:]):
+            return True
+    return False
+
+
 def _label(value: object) -> str | None:
     if not isinstance(value, str):
         return None
@@ -106,10 +136,13 @@ def _period(value: object) -> tuple[str, int, str] | None:
         value = value.date()
     if isinstance(value, date):
         return "day", value.toordinal(), value.isoformat()
-    if isinstance(value, int) and not isinstance(value, bool):
-        if not 1000 <= value <= 9999:
+    if isinstance(value, (int, Decimal)) and not isinstance(value, bool):
+        if isinstance(value, Decimal) and not value.is_finite():
             return None
-        return "year", value, str(value)
+        if not 1000 <= value <= 9999 or value != int(value):
+            return None
+        year = int(value)
+        return "year", year, str(year)
     if not isinstance(value, str) or len(value) > 20:
         return None
     text = normalize_intent(value).upper()
@@ -262,6 +295,11 @@ def compare_dataset(
     temporal = bool(_TEMPORAL.search(normalized))
     share = bool(_SHARE.search(normalized))
     compare = bool(_COMPARE.search(normalized))
+    if not share and _UNSPECIFIED_RATIO.search(normalized):
+        warn(
+            "ratio_denominator_unspecified",
+            "لم يتحدد بسط النسبة ومقامها؛ لم تُفترض نسبة مساهمة.",
+        )
     if not (temporal or share or compare):
         return result
     if len(rows) < 2:
@@ -270,6 +308,13 @@ def compare_dataset(
         return result
 
     dimension = _dimension(rows, metadata, temporal)
+    if dimension is None and not temporal:
+        # A comparison can use an actual time dimension even if the question
+        # says only "compare"; a share by period need not request growth.
+        ordered_dimension = _dimension(rows, metadata, True)
+        if ordered_dimension is not None:
+            dimension = ordered_dimension
+            temporal = compare
     if dimension is None:
         if temporal:
             warn(
