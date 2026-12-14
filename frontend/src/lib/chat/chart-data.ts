@@ -66,8 +66,8 @@ export function axisBounds(values: number[], includeZero = false): [number, numb
     high = Math.max(high, 0);
   }
   if (low === high) {
-    if (includeZero && low === 0) return [0, 1];
-    const padding = Math.max(Math.abs(low) * 0.05, Number.MIN_VALUE) || 1;
+    if (low === 0) return includeZero ? [0, 1] : [-1, 1];
+    const padding = Math.max(Math.abs(low) * 0.05, Number.MIN_VALUE);
     low -= padding;
     high += padding;
   }

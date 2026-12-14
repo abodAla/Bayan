@@ -150,3 +150,53 @@
   .ba-pie-layout { grid-template-columns: 1fr; gap: 8px; }
   .ba-result-nav, .ba-result-footer { padding-inline: 15px; }
 }
+
+
+/* Editorial landing view — no fake live metrics or generated imagery. */
+.ba-welcome { max-width: 1000px; margin: 8px auto 18px; color: var(--bayan-navy-900, #0a2342); }
+.ba-welcome-banner {
+  position: relative; display: flex; align-items: center; min-height: 204px;
+  padding: 26px 30px; overflow: hidden; isolation: isolate;
+  border-radius: 12px; background: #0a2342; color: #fff;
+}
+.ba-welcome-copy { position: relative; z-index: 1; max-width: 66%; }
+.ba-welcome-kicker { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #b9d2e7; margin-bottom: 12px; }
+.ba-welcome-kicker > span:first-child { display: inline-block; width: 7px; height: 7px; background: #46c4ca; border-radius: 1px; }
+.ba-welcome-slash { opacity: .6; }
+.ba-welcome-banner h2 { font-size: clamp(25px, 3.6vw, 38px); line-height: 1.38; font-weight: 700; margin: 0 0 12px; color: #fff; letter-spacing: -.025em; }
+.ba-welcome-banner p { font-size: 13px; line-height: 1.85; color: #c3d5e6; margin: 0; max-width: 390px; }
+.ba-welcome-art { position: absolute; inset-inline-end: 17px; bottom: 14px; width: min(35%, 280px); height: auto; opacity: .9; pointer-events: none; }
+.ba-welcome-section { padding-block: 24px 10px; }
+.ba-welcome-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
+.ba-welcome-heading h3 { margin: 0; font-size: 15px; font-weight: 700; color: var(--bayan-navy-900, #0a2342); }
+.ba-welcome-heading > span, .ba-welcome-foot { color: var(--bayan-text-tertiary, #64748b); font-size: 11px; line-height: 1.7; }
+.ba-workflow-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ba-workflow {
+  display: flex; flex-direction: column; align-items: stretch; min-width: 0; text-align: start;
+  padding: 15px; gap: 10px; border: 1px solid var(--bayan-border-subtle, #e2e8f0);
+  border-radius: 8px; background: var(--bayan-surface-card, #fff);
+  color: var(--bayan-navy-900, #0a2342); font: inherit; cursor: pointer;
+  transition: border-color .16s ease, background-color .16s ease;
+}
+.ba-workflow:hover { border-color: var(--bayan-teal-500, #00a6b2); background: #f8fcfc; }
+.ba-workflow:focus-visible { outline: 2px solid var(--bayan-teal-700, #007681); outline-offset: 2px; }
+.ba-workflow:disabled { opacity: .55; cursor: not-allowed; }
+.ba-workflow-top { display: flex; align-items: center; justify-content: space-between; color: var(--bayan-teal-700, #007681); }
+.ba-workflow-top > span { font-size: 10px; color: #8393a5; font-variant-numeric: tabular-nums; }
+.ba-workflow-title { font-size: 14px; font-weight: 700; line-height: 1.5; }
+.ba-workflow-description { flex: 1; font-size: 12px; line-height: 1.8; color: var(--bayan-text-secondary, #475569); }
+.ba-workflow-action { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--bayan-border-subtle, #e2e8f0); padding-top: 10px; color: var(--bayan-teal-700, #007681); font-size: 11px; font-weight: 600; gap: 5px; }
+.ba-welcome-foot { margin-block: 4px 0; }
+@media (max-width: 940px) {
+  .ba-workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 500px) {
+  .ba-welcome-banner { padding: 21px 18px; min-height: 176px; }
+  .ba-welcome-copy { max-width: 100%; }
+  .ba-welcome-art { width: 42%; opacity: .16; inset-inline-end: 6px; bottom: 12px; }
+  .ba-workflow-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .ba-workflow { padding: 12px; gap: 8px; }
+  .ba-workflow-description { font-size: 11px; }
+  .ba-workflow-title { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) { .ba-workflow { transition: none; } }

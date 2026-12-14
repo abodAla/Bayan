@@ -56,7 +56,8 @@ export function AssistantMessage({
 
   const hasContent = Boolean(message.content && message.content.trim());
   const denied = hidesEvidence(message.result_status);
-  const structured = !denied && hasStructuredResult(message);
+  const structured = !denied && Boolean(message.analysis || message.report);
+  const hasStructuredEvidence = hasStructuredResult(message);
   const hasTable = !denied && Boolean(message.table);
   const citations = denied ? [] : message.citations || [];
   const hasCitations = citations.length > 0;
@@ -112,7 +113,7 @@ export function AssistantMessage({
       )}
 
       {structured && !message.isStreaming ? <>
-        <StructuredResult message={message}/>
+        <StructuredResult key={message.report ? "report" : "analysis"} message={message}/>
         {hasContent && <details className="ba-answer-transcript">
           <summary>نص الإجابة الكامل</summary>
           <p className="cx-answer-text">{message.content}</p>
@@ -120,7 +121,7 @@ export function AssistantMessage({
       </> : <>
         {hasContent && <p className="cx-answer-text">{message.content}</p>}
         <StructuredResult message={message}/>
-        {hasTable && <ResultsTable table={message.table} />}
+        {hasTable && <ResultsTable table={message.table} allowExport={!hasStructuredEvidence} />}
         {hasCitations && <CitationsList citations={citations} />}
       </>}
 

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { AlertTriangle, ArrowUpRight, BarChart3, ChevronDown, FileText, LockKeyhole,
+import { AlertTriangle, ArrowLeft, BarChart3, ChevronDown, FileText, LockKeyhole,
   Table2 } from "lucide-react";
 import type { AnalysisPayload, ChatMessage, ChartPayload, MetricItem, OutlierItem,
   ReportPayload, WarningItem } from "@/types";
@@ -48,7 +48,7 @@ function MetricCard({ metric }: { metric: MetricItem }) {
     {metric.comparison && <dl className="ba-comparison">
       <div><dt>{metric.comparison.previous_label}</dt>
         <dd><bdi dir="ltr">{metric.comparison.previous_value ?? "—"}</bdi></dd></div>
-      <ArrowUpRight size={14} aria-hidden="true"/>
+      <ArrowLeft size={14} aria-hidden="true"/>
       <div><dt>{metric.comparison.current_label}</dt>
         <dd><bdi dir="ltr">{metric.comparison.current_value ?? "—"}</bdi></dd></div>
     </dl>}

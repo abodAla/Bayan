@@ -3,6 +3,7 @@ import { renderToString } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ChartPayload, ChatMessage } from "@/types";
 import { AnalyticsChart } from "../AnalyticsChart";
+import { AnalysisWelcome } from "../AnalysisWelcome";
 import { AssistantMessage } from "../AssistantMessage";
 import { chartObservations, axisBounds, lineSegments, pieFractions } from "@/lib/chat/chart-data";
 
@@ -77,6 +78,7 @@ describe("structured Arabic UI", () => {
     expect(lineSegments(rows).map((segment) => segment.map((r) => r.index))).toEqual([[0], [2]]);
     expect(axisBounds([-4, 2], true)).toEqual([-4, 2]);
     expect(axisBounds([0], true)).toEqual([0, 1]);
+    expect(axisBounds([0])).toEqual([-1, 1]);
     expect(pieFractions(chartObservations({ ...bar, type: "pie",
       series: [{ name: "values", values: [0, 2] }] })!)).toEqual([0, 1]);
   });
@@ -84,5 +86,18 @@ describe("structured Arabic UI", () => {
     const html = renderToString(<AnalyticsChart chart={{ ...bar, title: "<script>bad</script>" }}/>);
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("<script>bad</script>");
+  });
+});
+
+
+describe("Arabic workspace landing", () => {
+  it("renders real task starters, without fabricated KPI totals", () => {
+    const html = renderToString(<AnalysisWelcome onSelect={() => {}}/>);
+    for (const title of ["مقارنة البرامج", "التحليل المالي", "اللوائح والسياسات", "إعداد تقرير"]) {
+      expect(html).toContain(title);
+    }
+    expect(html.match(/class="ba-workflow"/g)).toHaveLength(4);
+    expect(html).toContain('dir="rtl"');
+    expect(html).not.toContain("100000");
   });
 });

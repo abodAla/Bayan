@@ -19,7 +19,7 @@ import { UserMessage } from "./UserMessage";
 import { AssistantMessage } from "./AssistantMessage";
 import { ChatInput } from "./ChatInput";
 import { ScrollToLatest } from "./ScrollToLatest";
-import { ShieldCheck, Table2, BookOpenCheck } from "lucide-react";
+import { AnalysisWelcome } from "./AnalysisWelcome";
 
 type Exchange = {
   question?: ChatMessage;
@@ -348,27 +348,10 @@ export function ChatInterface() {
             onScroll={handleTranscriptScroll}
           >
             {messages.length === 0 ? (
-              <div className="cx-empty">
-                <h2>اسأل عن بيانات الجامعة</h2>
-                <p>
-                  اكتب سؤالك بالعربية، وسيبنى بيان الاستعلام المناسب على العروض الذكية المعتمدة،
-                  ثم يعرض الإجابة مع النتائج والمصادر.
-                </p>
-                <ul className="cx-caps">
-                  <li>
-                    <ShieldCheck size={16} aria-hidden="true" />
-                    استعلامات قراءة فقط على مصادر البيانات المعتمدة
-                  </li>
-                  <li>
-                    <Table2 size={16} aria-hidden="true" />
-                    جدول نتائج مع استعلام SQL المستخدم
-                  </li>
-                  <li>
-                    <BookOpenCheck size={16} aria-hidden="true" />
-                    إجابة موثقة بالمصادر من اللوائح الرسمية
-                  </li>
-                </ul>
-              </div>
+              <AnalysisWelcome disabled={isStreaming} onSelect={(question) => {
+                setInputValue(question);
+                document.getElementById("bayan-chat-input")?.focus();
+              }}/>
             ) : (
               exchanges.map((exchange, index) => {
                 const answer = exchange.answer;
@@ -408,6 +391,7 @@ export function ChatInterface() {
           onNewChat={handleNewChat}
           isStreaming={isStreaming}
           hasConversation={messages.length > 0}
+          showInitialExamples={false}
         />
       </div>
 

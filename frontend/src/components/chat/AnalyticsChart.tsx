@@ -9,7 +9,7 @@ import {
 } from "@/lib/chat/chart-data";
 
 const PALETTE = ["#007681", "#2664a6", "#b45309", "#7856a5", "#16805d", "#b94e63",
-  "#49627d", "#916125", "#477ea3", "#6561ad"];
+  "#49627d", "#916125", "#477ea3", "#6561ad", "#98653d", "#687b34"];
 const color = (index: number) => PALETTE[index % PALETTE.length];
 const tick = (number: number) => String(Number(number.toPrecision(4)));
 const exact = (value: number | null) => value === null ? "غير متاح" : String(value);
@@ -40,7 +40,7 @@ function Cartesian({ chart, rows, active, select }: {
   return (
     <div className="ba-plot-scroll" tabIndex={0} aria-label="منطقة الرسم القابلة للتمرير">
       <svg className="ba-plot" width={width} height={height}
-        viewBox={"0 0 " + width + " " + height} role="img" aria-label={chart.title}>
+        viewBox={"0 0 " + width + " " + height} role="img" aria-label={chart.title} direction="ltr">
         <title>{chart.title}</title>
         {Array.from({ length: 5 }, (_, i) => {
           const value = yMin + (yMax - yMin) * (i / 4);
@@ -79,7 +79,7 @@ function Cartesian({ chart, rows, active, select }: {
             <title>{title}</title>
             {bars ? <rect x={xx - barWidth * seriesCount / 2 + row.series * barWidth}
               y={Math.min(yy, baseline)} width={Math.max(0, barWidth - (chart.type === "histogram" ? 0.8 : 2))}
-              height={Math.abs(baseline - yy)} rx={chart.type === "histogram" ? 0 : 3}
+              height={Math.abs(baseline - yy)} rx={chart.type === "histogram" ? 0 : 2}
               fill={color(row.series)} opacity={selected ? 1 : 0.78}
               stroke={selected ? "#0a2342" : "none"} />
               : <circle cx={xx} cy={yy} r={selected ? 6 : scatter ? 4 : 3.5}
