@@ -83,6 +83,11 @@ ORDER BY p.embedding <=> %(query)s::vector
 LIMIT %(top_k)s
 """
 
+_SEARCH_GRANTED_SQL = _SEARCH_SQL.replace(
+    "ORDER BY p.embedding",
+    "  AND d.document_id = ANY(%(document_ids)s)\nORDER BY p.embedding",
+)
+
 # أعمدة الفهرس الفعلية — تحقق توافق الأبعاد دون حذف أو إعادة إنشاء.
 _DIMENSION_PROBE_SQL = """
 SELECT a.atttypmod
@@ -369,6 +374,7 @@ class PgVectorDocumentIndex:
         query_vector: list[float],
         *,
         top_k: int = 5,
+        allowed_document_ids: frozenset[str] | None = None,
     ) -> list[SearchHit]:
         """بحث لا يقبل غياب TenantScope ويطبق الفلتر داخل SQL نفسه.
 
@@ -384,14 +390,30 @@ class PgVectorDocumentIndex:
         if top_k < 1 or top_k > 100:
             raise ValueError("top_k must be between 1 and 100")
 
+        # None is reserved for the legacy development/maintenance path.
+        # Institutional callers must pass an explicit immutable set.
+        if allowed_document_ids is not None:
+            if not isinstance(allowed_document_ids, frozenset) or any(
+                not isinstance(doc_id, str) or not doc_id.strip()
+                or doc_id != doc_id.strip()
+                for doc_id in allowed_document_ids
+            ):
+                raise TenantIsolationError("Invalid explicit document grants")
+            if not allowed_document_ids:
+                return []
+
         parameters = {
             "query": _vector_literal(query_vector),
             "tenant_id": scope.tenant_id,
             "levels": sorted(scope.allowed_security_levels),
             "top_k": top_k,
         }
+        statement = _SEARCH_SQL
+        if allowed_document_ids is not None:
+            statement = _SEARCH_GRANTED_SQL
+            parameters["document_ids"] = sorted(allowed_document_ids)
         with self._wrap("تعذر البحث في فهرس المستندات") as connection:
-            rows = connection.execute(_SEARCH_SQL, parameters).fetchall()
+            rows = connection.execute(statement, parameters).fetchall()
 
         hits: list[SearchHit] = []
         for row in rows:
@@ -400,6 +422,8 @@ class PgVectorDocumentIndex:
                 raise TenantIsolationError("أعاد الفهرس نتيجة خارج نطاق المؤسسة")
             if row["security_level"] not in scope.allowed_security_levels:
                 raise TenantIsolationError("أعاد الفهرس تصنيفاً خارج نطاق التفويض")
+            if allowed_document_ids is not None and row["document_id"] not in allowed_document_ids:
+                raise TenantIsolationError("أعاد الفهرس مستندًا خارج المنح المحددة")
             hits.append(
                 SearchHit(
                     point_id=str(row["point_id"]),

@@ -11,7 +11,8 @@
 | AK-03 التحليل | [الإحصاء](AK-03-descriptive-statistics.md)، [المقارنات](AK-03-comparisons.md)، [الشذوذ](AK-03-outlier-screening.md) | [CI ناجح](https://github.com/abodAla/Bayan/actions/runs/49185332148) |
 | AK-04 الرسوم | [محرك الرسوم](AK-04-chart-engine.md) | [CI ناجح](https://github.com/abodAla/Bayan/actions/runs/49185834007)؛ ربط الواجهة متبقٍ |
 | AK-05 التقارير | [منشئ التقرير](AK-05-report-builder.md) | [CI ناجح](https://github.com/abodAla/Bayan/actions/runs/49186544628) |
-| AK-05 التصدير | [محرك التصدير](AK-05-report-export.md) | توليد الملفات داخليًا؛ التحقق والربط المصرح به متبقيان |
+| AK-05 التصدير | [محرك التصدير](AK-05-report-export.md) | [CI ناجح](https://github.com/abodAla/Bayan/actions/runs/49186956971)؛ الربط المصرح به متبقٍ |
+| AK-06 الصلاحيات والفهرسة | [الموارد المقيدة](AK-06-scoped-resources.md) | دفعة أولى مرفوعة؛ التفعيل مشروط بخدمة التفويض والموصل |
 
 ## القرارات المشتركة
 - الاعتماد على النموذج السحابي في Sprint 3، وتأجيل التشغيل المحلي إلى Sprint 4.
