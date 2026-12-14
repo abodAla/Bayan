@@ -63,6 +63,11 @@ def _validate_sheets(sheets: list[ExportSheet]) -> None:
     for sheet in sheets:
         if not sheet.columns or len(sheet.columns) > 64:
             raise ExportError("Report exceeds column limit")
+        if len(set(sheet.columns)) != len(sheet.columns):
+            raise ExportError("Duplicate report table columns")
+        if len(sheet.title) > MAX_CELL_CHARS or _XML_INVALID.search(sheet.title):
+            raise ExportError("Report title is too long or contains invalid characters")
+        characters += len(sheet.title)
         for row in (sheet.columns, *sheet.rows):
             if len(row) != len(sheet.columns):
                 raise ExportError("Report table shape is inconsistent")
@@ -102,7 +107,7 @@ def report_sheets(report: ReportPayload) -> list[ExportSheet]:
         ("الملخص", report.summary),
         ("الفترة", report.period),
         ("معرّف التقرير", report.report_id),
-        ("النطاق", "هذا الملف يعكس التقرير المحفوظ فقط؛ لا يسترجع صفوفًا إضافية."),
+        ("النطاق", "هذا الملف يعكس محتوى التقرير فقط؛ لا يسترجع صفوفًا إضافية."),
     ]
     summary.extend(
         (f"جدول {i} — مقتطع أو معاينة", table.truncated)
@@ -296,16 +301,21 @@ def render_report(
         raise ExportError("Expected server-side ReportPayload")
     report = ReportPayload.model_validate(report.model_dump())
     sheets = report_sheets(report)
-    if output_format == "csv":
-        content = _csv(sheets)
-    elif output_format == "xlsx":
-        content = _xlsx(sheets)
-    else:
-        from app.services.report_pdf import render_pdf
+    try:
+        if output_format == "csv":
+            content = _csv(sheets)
+        elif output_format == "xlsx":
+            content = _xlsx(sheets)
+        else:
+            from app.services.report_pdf import render_pdf
 
-        if pdf_font is None:
-            raise ExportError("A trusted Arabic-capable TTF font is required")
-        content = render_pdf(sheets, pdf_font)
+            if pdf_font is None:
+                raise ExportError("A trusted Arabic-capable TTF font is required")
+            content = render_pdf(sheets, pdf_font)
+    except ExportError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - normalize optional renderer failures
+        raise ExportError("Unable to render report in the selected format") from exc
     if not content or len(content) > MAX_FILE_BYTES:
         raise ExportError("Report file exceeds export limit")
     return ExportFile(content, _MEDIA[output_format], f"bayan-report.{output_format}")

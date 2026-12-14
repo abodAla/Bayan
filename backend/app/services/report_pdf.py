@@ -132,71 +132,75 @@ def render_pdf(sheets: list[ExportSheet], font_path: Path) -> bytes:
             return "نعم" if value else "لا"
         return str(value)
 
+    def draw_band(sheet: ExportSheet, start: int) -> None:
+        nonlocal y
+        # A separate function binds per-band geometry and repeated headers.
+        stop = min(start + MAX_COLUMNS_PER_BAND, len(sheet.columns))
+        headings = ("صف", *sheet.columns[start:stop])
+        index_width = 52
+        cell_width = (content_width - index_width) / (stop - start)
+        widths = [index_width] + [cell_width] * (stop - start)
+        rights = [width - MARGIN - sum(widths[:i]) for i in range(len(widths))]
+
+        def cell_lines(row) -> list[list[str]]:
+            return [wrap(printable(v), w - 12)
+                    for v, w in zip(row, widths, strict=True)]
+
+        headers = cell_lines(headings)
+        header_height = max(map(len, headers)) * LEADING + 10
+        if header_height > (height - 2 * MARGIN) / 3:
+            raise ExportError("PDF table header is too tall")
+
+        def draw_chunk(lines: list[list[str]], count: int, header: bool, shade: bool):
+            nonlocal y
+            row_height = count * LEADING + 10
+            pdf.setFillColor(HexColor(
+                "#17354A" if header else "#F1F5F9" if shade else "#FFFFFF"
+            ))
+            pdf.rect(MARGIN, y - row_height, content_width, row_height,
+                     fill=1, stroke=0)
+            pdf.setFillColor(HexColor("#FFFFFF" if header else "#172B3A"))
+            for right, column in zip(rights, lines, strict=True):
+                for i, line in enumerate(column):
+                    text_line(line, right - 6, y - 14 - i * LEADING)
+            y -= row_height
+
+        def table_header() -> None:
+            if y - header_height < MARGIN + 25:
+                new_page()
+            draw_chunk(headers, max(map(len, headers)), True, False)
+
+        table_header()
+        for number, row in enumerate(sheet.rows, 1):
+            lines = cell_lines((str(number), *row[start:stop]))
+            total = max(map(len, lines))
+            cursor = 0
+            while cursor < total:
+                capacity = int((y - MARGIN - 10) // LEADING)
+                if capacity <= 0:
+                    new_page()
+                    table_header()
+                    capacity = int((y - MARGIN - 10) // LEADING)
+                count = min(total - cursor, capacity)
+                chunk = [column[cursor:cursor + count] for column in lines]
+                if cursor and not chunk[0]:
+                    chunk[0] = [str(number)]
+                draw_chunk(chunk, count, False, number % 2 == 0)
+                cursor += count
+                if cursor < total:
+                    new_page()
+                    table_header()
+
     new_page()
     for sheet_index, sheet in enumerate(sheets):
         if sheet_index:
             new_page()
         heading(sheet.title)
-        # Wide tables are split horizontally into bands of three data columns.
-        # The same row number is repeated in each band, preserving alignment.
+        # Wide tables are split horizontally into groups of three columns.
         for start in range(0, len(sheet.columns), MAX_COLUMNS_PER_BAND):
             if start:
                 new_page()
                 heading(sheet.title)
-            stop = min(start + MAX_COLUMNS_PER_BAND, len(sheet.columns))
-            headings = ("صف", *sheet.columns[start:stop])
-            index_width = 52
-            cell_width = (content_width - index_width) / (stop - start)
-            widths = [index_width] + [cell_width] * (stop - start)
-            rights = [width - MARGIN - sum(widths[:i]) for i in range(len(widths))]
-
-            def cell_lines(row) -> list[list[str]]:
-                return [wrap(printable(v), w - 12)
-                        for v, w in zip(row, widths, strict=True)]
-
-            headers = cell_lines(headings)
-            header_height = max(map(len, headers)) * LEADING + 10
-            if header_height > (height - 2 * MARGIN) / 3:
-                raise ExportError("PDF table header is too tall")
-
-            def draw_chunk(lines: list[list[str]], count: int, header: bool, shade: bool):
-                nonlocal y
-                row_height = count * LEADING + 10
-                pdf.setFillColor(HexColor(
-                    "#17354A" if header else "#F1F5F9" if shade else "#FFFFFF"
-                ))
-                pdf.rect(MARGIN, y - row_height, content_width, row_height,
-                         fill=1, stroke=0)
-                pdf.setFillColor(HexColor("#FFFFFF" if header else "#172B3A"))
-                for right, column in zip(rights, lines, strict=True):
-                    for i, line in enumerate(column):
-                        text_line(line, right - 6, y - 14 - i * LEADING)
-                y -= row_height
-
-            def table_header() -> None:
-                if y - header_height < MARGIN + 25:
-                    new_page()
-                draw_chunk(headers, max(map(len, headers)), True, False)
-
-            table_header()
-            for number, row in enumerate(sheet.rows, 1):
-                lines = cell_lines((str(number), *row[start:stop]))
-                total = max(map(len, lines))
-                cursor = 0
-                while cursor < total:
-                    capacity = int((y - MARGIN - 10) // LEADING)
-                    if capacity <= 0:
-                        new_page()
-                        table_header()
-                        capacity = int((y - MARGIN - 10) // LEADING)
-                    count = min(total - cursor, capacity)
-                    chunk = [column[cursor:cursor + count] for column in lines]
-                    if cursor and not chunk[0]:
-                        chunk[0] = [str(number)]
-                    draw_chunk(chunk, count, False, number % 2 == 0)
-                    cursor += count
-                    if cursor < total:
-                        new_page()
-                        table_header()
+            draw_band(sheet, start)
     pdf.save()
     return output.getvalue()

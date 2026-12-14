@@ -11,6 +11,7 @@ from pypdf import PdfReader
 
 from app.schemas.analytics import ChartPayload, ChartSeries, MetricItem, WarningItem
 from app.schemas.chat import CitationItem, ReportPayload, ReportSection, TablePayload
+from app.services import report_export
 from app.services.report_export import ExportError, render_report
 
 FONT = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
@@ -147,3 +148,37 @@ def test_no_client_file_name_or_unsupported_format(report):
     with pytest.raises(ExportError, match="Unsupported"):
         render_report(report, "html")
     assert render_report(report, "csv").filename == "bayan-report.csv"
+
+
+def test_cell_limit_does_not_silently_truncate(report, monkeypatch):
+    monkeypatch.setattr(report_export, "MAX_CELLS", 5)
+    with pytest.raises(ExportError, match="cell limit"):
+        render_report(report, "csv")
+
+
+def test_byte_limit_does_not_return_partial_file(report, monkeypatch):
+    monkeypatch.setattr(report_export, "MAX_FILE_BYTES", 10)
+    with pytest.raises(ExportError, match="file exceeds"):
+        render_report(report, "csv")
+
+
+def test_duplicate_columns_are_rejected():
+    report = ReportPayload(
+        title="Report", summary="test",
+        tables=[TablePayload(columns=["x", "x"], rows=[[1, 2]])],
+    )
+    with pytest.raises(ExportError, match="Duplicate"):
+        render_report(report, "xlsx")
+
+
+def test_formula_like_headers_are_safe_in_both_formats():
+    report = ReportPayload(
+        title="Report", summary="test",
+        tables=[TablePayload(columns=["=1+1"], rows=[["#REF!"]])],
+    )
+    raw = render_report(report, "csv").content.decode("utf-8-sig")
+    rows = list(csv.DictReader(io.StringIO(raw)))
+    assert next(row for row in rows if row["sheet"] == "Table_01")["column"] == "'=1+1"
+    book = load_workbook(io.BytesIO(render_report(report, "xlsx").content))
+    assert book["Table_01"]["A2"].data_type == "s"
+    assert book["Table_01"]["A3"].data_type == "s"
