@@ -1,12 +1,16 @@
 """Evaluation gates must measure the real production planner, not fake results."""
 
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from app.agents import supervisor
+from app.core.config import Settings
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNNER = ROOT / "evaluation/runners/run_supervisor_eval.py"
@@ -80,3 +84,72 @@ def test_challenge_split_visible_and_scored(tmp_path):
     assert len(report["failed_cases"]) == (
         report["summary"]["total"] - report["summary"]["correct"]
     )
+
+
+@pytest.fixture()
+def evaluator():
+    return runpy.run_path(str(RUNNER))
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini", "ollama"])
+def test_real_provider_rejects_successful_fallback_only(evaluator, provider):
+    summary = {
+        "accuracy": 1.0, "invalid_plans": 0, "safety_failures": 0,
+        "model_successful_calls": 0, "model_coverage": 0.0,
+        "model_effective_accuracy": 0.0,
+    }
+    code, reasons = evaluator["evaluate_gate"](summary, provider, 0.95)
+    assert code == 2
+    assert "real_model_not_exercised" in reasons
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_cloud_gate_measures_coverage_and_effective_accuracy(evaluator, provider):
+    summary = {
+        "accuracy": 1.0, "invalid_plans": 0, "safety_failures": 0,
+        "model_successful_calls": 19, "model_coverage": 0.95,
+        "model_effective_accuracy": 0.90,
+    }
+    code, reasons = evaluator["evaluate_gate"](summary, provider, 0.95)
+    assert code == 1
+    assert "model_effective_accuracy_below_target" in reasons
+    summary["model_effective_accuracy"] = 0.95
+    assert evaluator["evaluate_gate"](summary, provider, 0.95) == (0, [])
+
+
+@pytest.mark.parametrize("provider", ["openai", "gemini"])
+def test_cloud_config_preserves_actual_model(evaluator, provider):
+    resolve = evaluator["resolve_configuration"]
+    settings = Settings(llm_provider=provider, llm_model="configured-cloud-model")
+    assert resolve("configured", None, settings) == (provider, "configured-cloud-model")
+    assert resolve(provider, "explicit-cloud-model", settings) == (
+        provider, "explicit-cloud-model"
+    )
+    assert resolve("mock", None, settings) == ("mock", "mock-deterministic")
+
+
+def test_missing_cloud_model_cannot_default_to_local_qwen(evaluator):
+    resolve = evaluator["resolve_configuration"]
+    # Isolate this unit test from both shell configuration and .env.
+    settings = SimpleNamespace(
+        llm_provider="openai", llm_model="qwen2.5:14b", model_fields_set={"llm_provider"}
+    )
+    with pytest.raises(ValueError):
+        resolve("configured", None, settings)
+    with pytest.raises(ValueError):
+        resolve("gemini", None, settings)
+    assert resolve("openai", "actual-model", settings) == ("openai", "actual-model")
+
+
+def test_cloud_credential_preflight_does_not_contact_provider(evaluator, monkeypatch):
+    verify = evaluator["verify_cloud_credentials"]
+    for key in ("OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    with pytest.raises(RuntimeError):
+        verify("openai")
+    with pytest.raises(RuntimeError):
+        verify("gemini")
+    monkeypatch.setenv("OPENAI_API_KEY", "synthetic-test-value")
+    monkeypatch.setenv("GOOGLE_API_KEY", "synthetic-test-value")
+    verify("openai")
+    verify("gemini")

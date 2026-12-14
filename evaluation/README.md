@@ -90,3 +90,7 @@ python evaluation/runners/run_safety.py --verbose
 أداة `runners/run_supervisor_eval.py` تقيس **دقة التخطيط** وترتيب الوكلاء والنية وزمن القرار،
 وتفصل التوجيه الحتمي عن النموذج الحقيقي والارتداد. راجع [منهجية التقييم](SUPERVISOR_EVALUATION.md).
 لا يحل هذا المقياس محل دقة تنفيذ SQL الرسمية.
+
+**قرار التشغيل الحالي:** النموذج السحابي في Sprint 3، والتشغيل المحلي بـ Ollama/Qwen في Sprint 4.
+المقياس يدعم المزوّد الفعلي عبر `--provider configured` أو `--provider openai|gemini` مع اسم النموذج.
+لا يحتاج CI إلى مفاتيح سحابية ولا يرسل بيانات إلى المزوّدين.

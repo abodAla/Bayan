@@ -2,8 +2,8 @@
 """Evaluate the production planner, without running SQL/RAG/Analyst/Reporter.
 
 Exit 0: selected suite passed the proposed gate; 1: quality gate not met;
-2: invalid configuration, dataset, or unavailable real model. Mock and Ollama
-are deliberately separated. Correct fallback routes never count as model success.
+2: invalid configuration, dataset, or unavailable real model. Mock, cloud,
+and local execution are distinct. Correct fallback routes never count as model success.
 """
 
 from __future__ import annotations
@@ -26,6 +26,8 @@ BACKEND = ROOT / "backend"
 DATASET = ROOT / "evaluation/golden_dataset/supervisor_cases.json"
 LEGACY = ROOT / "evaluation/golden_dataset/questions.json"
 PROPOSED_ACCURACY = 0.95
+REAL_PROVIDERS = frozenset({'openai', 'gemini', 'ollama'})
+CLOUD_PROVIDERS = frozenset({'openai', 'gemini'})
 
 
 def load_cases(suite: str) -> tuple[str, list[dict]]:
@@ -169,7 +171,7 @@ def evaluate_gate(summary: dict, provider: str, minimum: float) -> tuple[int, li
         reasons.append("safety_failures")
     if summary["accuracy"] is None or summary["accuracy"] < minimum:
         reasons.append("accuracy_below_target")
-    if provider == "ollama":
+    if provider in REAL_PROVIDERS:
         if not summary["model_successful_calls"]:
             return 2, reasons + ["real_model_not_exercised"]
         if summary["model_coverage"] < minimum:
@@ -177,6 +179,48 @@ def evaluate_gate(summary: dict, provider: str, minimum: float) -> tuple[int, li
         if summary["model_effective_accuracy"] < minimum:
             reasons.append("model_effective_accuracy_below_target")
     return (1 if reasons else 0), reasons
+
+
+def resolve_configuration(requested: str, model: str | None, settings) -> tuple[str, str]:
+    """Use explicit configuration, never silently substitute Qwen for a cloud model.
+
+    The standalone benchmark does not load database-persisted runtime overrides.
+    A provider/model saved in the UI must be supplied explicitly or via the environment.
+    """
+    configured = settings.llm_provider.strip().lower()
+    provider = configured if requested == "configured" else requested
+    if requested == "configured" and provider not in REAL_PROVIDERS:
+        raise ValueError("A real provider must be configured")
+    if provider == "mock":
+        return provider, "mock-deterministic"
+    if provider not in REAL_PROVIDERS:
+        raise ValueError("Unsupported evaluation provider")
+    if model is not None:
+        name = model.strip()
+    elif (
+        provider == configured
+        and "llm_model" in settings.model_fields_set
+    ):
+        name = settings.llm_model.strip()
+    elif provider == "ollama" and "llm_model" not in settings.model_fields_set:
+        name = settings.llm_model.strip()
+    else:
+        raise ValueError("Specify the actual configured model with --model or LLM_MODEL")
+    if not name:
+        raise ValueError("A real model name is required")
+    return provider, name
+
+
+def verify_cloud_credentials(provider: str) -> None:
+    """Only inspect credential presence; do not read or print the values in reports."""
+    keys = {
+        "openai": ("OPENAI_API_KEY",),
+        "gemini": ("GEMINI_API_KEY", "GOOGLE_API_KEY"),
+    }
+    if provider not in keys:
+        raise ValueError("Unsupported cloud provider")
+    if not any(os.getenv(key, "").strip() for key in keys[provider]):
+        raise RuntimeError("Cloud credentials are not configured")
 
 
 def verify_ollama_model(base_url: str, model: str) -> None:
@@ -204,8 +248,13 @@ def write_report(report: dict, path: str | None) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--provider", choices=("mock", "ollama"), default="mock")
-    parser.add_argument("--model", default="qwen2.5:14b")
+    parser.add_argument(
+        "--provider",
+        choices=("mock", "configured", "openai", "gemini", "ollama"),
+        default="mock",
+        help="mock is offline; configured explicitly opts into the environment's real model",
+    )
+    parser.add_argument("--model", help="Exact model ID; required if not explicitly configured")
     parser.add_argument("--suite", choices=("all", "regression", "challenge"), default="all")
     parser.add_argument("--limit", type=int)
     parser.add_argument("--repeat", type=int, default=1)
@@ -219,20 +268,34 @@ def main(argv: list[str] | None = None) -> int:
     if not 0 < args.min_accuracy <= 1:
         parser.error("--min-accuracy must be in (0, 1]")
 
-    # Set the provider before importing the application. No application startup,
-    # database connection, graph invocation, or saved institutional instructions.
-    os.environ["LLM_PROVIDER"] = args.provider
-    os.environ["LLM_MODEL"] = args.model
+    # An explicit real-provider selection is required before loading cloud
+    # credentials. Never start the app, query the DB, or invoke specialist agents.
     sys.path.insert(0, str(BACKEND))
+    provider = args.provider
+    model = args.model
     try:
         from app.core.config import get_settings
         from app.services.agent_instructions.registry import DEFAULT_SUPERVISOR_INSTRUCTIONS
         from app.services.agent_instructions.service import effective_instructions
 
+        if args.provider != "mock":
+            # python-dotenv is already a dependency of pydantic-settings.
+            # Shell/environment secrets take precedence over the root .env.
+            from dotenv import load_dotenv
+
+            load_dotenv(ROOT / ".env", override=False)
         get_settings.cache_clear()
         settings = get_settings()
-        if args.provider == "ollama":
-            verify_ollama_model(settings.ollama_base_url, settings.llm_model)
+        provider, model = resolve_configuration(args.provider, args.model, settings)
+        # get_llm() uses this same process-local settings instance. No persisted
+        # settings are altered. No SDK/provider is bypassed by the benchmark.
+        settings.llm_provider = provider
+        if provider != "mock":
+            settings.llm_model = model
+        if provider in CLOUD_PROVIDERS:
+            verify_cloud_credentials(provider)
+        elif provider == "ollama":
+            verify_ollama_model(settings.ollama_base_url, model)
         version, cases = load_cases(args.suite)
         cases = stratified_limit(cases, args.limit)
         # Fixed versioned instructions make the benchmark reproducible and keep
@@ -243,12 +306,15 @@ def main(argv: list[str] | None = None) -> int:
         ):
             rows = evaluate(cases, args.repeat)
         summary = summarize(rows)
-        code, reasons = evaluate_gate(summary, args.provider, args.min_accuracy)
+        code, reasons = evaluate_gate(summary, provider, args.min_accuracy)
         report = {
             "dataset_version": version,
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
-            "provider": args.provider,
-            "model": settings.llm_model if args.provider == "ollama" else "mock-deterministic",
+            "provider": provider,
+            "model": model,
+            "runtime": "cloud" if provider in CLOUD_PROVIDERS else (
+                "local" if provider == "ollama" else "offline"
+            ),
             "suite": args.suite,
             "repeat": args.repeat,
             "minimum_accuracy_proposed": args.min_accuracy,
@@ -272,9 +338,9 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, KeyError, TypeError, ImportError, RuntimeError) as exc:
         # Exception types only: do not leak provider URLs or credentials.
         report = {
-            "provider": args.provider, "model": args.model, "exit_code": 2,
+            "provider": provider, "model": model, "exit_code": 2,
             "error_type": type(exc).__name__,
-            "message": "تعذر تشغيل التقييم. تحقق من الاعتماديات وتوفر النموذج المحدد.",
+            "message": "تعذر تشغيل التقييم. تحقق من المزوّد والنموذج والاعتماديات ومفاتيح البيئة.",
         }
         write_report(report, args.json_out)
         return 2
