@@ -38,6 +38,8 @@ AggregationMode = Literal["raw", "additive", "nonadditive", "unknown"]
 _IDENTIFIER = re.compile(
     r"(?:^|_)(?:id|ids|uuid|code|key|phone|mobile|zip|postal|year|month|day|"
     r"rank|index|serial|batch|roll_number|account_number)(?:_|$)"
+    r"|(?:^|_)(?:student|employee|customer|client|order|invoice|shipment|"
+    r"account|document|product|tracking)_(?:number|no|num)(?:_|$)"
     r"|رقم\s*(?:الطالب|الموظف|العميل|القيد|الهاتف|الحساب|الطلب|الفاتورة|الشحنة)"
     r"|(?:^|\s)(?:معرف|معرّف|رمز|السنة|العام|الشهر|الدفعة)(?:\s|$)"
 )
@@ -292,7 +294,10 @@ def describe_dataset(
         invalid_metadata or n > MAX_ANALYSIS_ROWS or len(names) > MAX_ANALYSIS_COLUMNS
         or not names or any(not isinstance(name, str) or not name.strip() for name in names)
     ):
-        warn("analysis_input_limit", "تعذر إجراء الحسابات التفصيلية ضمن حدود المحرك أو وصف البيانات.")
+        warn(
+            "analysis_input_limit",
+            "تعذر إجراء الحسابات التفصيلية ضمن حدود المحرك أو وصف البيانات.",
+        )
         summary = f"أُعيد {n} صفًا، لكن تعذر التحقق من صلاحية البيانات للتحليل."
         return StatisticalResult(
             AnalysisPayload(summary=summary, metrics=metrics, coverage=coverage),
@@ -379,11 +384,14 @@ def describe_dataset(
         mode = sql_modes.get(name, "unknown")
         if mode == "unknown" and not sql_query and meta and meta.is_aggregated is False:
             mode = "raw"
+        if mode == "raw" and meta and meta.is_aggregated is True:
+            # A column projected from a preaggregated view can hide AVG/ratios.
+            mode = "unknown"
         nonadditive = bool(
             mode == "nonadditive"
             or _NON_ADDITIVE.search(token)
             or _NON_ADDITIVE.search(label_token)
-            or (unit and "%" in unit)
+            or (unit and ("%" in unit or "٪" in unit))
         )
         allow_mean = mode in ("raw", "additive") and not nonadditive
         # Only sum demonstrably additive-looking quantities or direct COUNT/SUM
@@ -394,9 +402,15 @@ def describe_dataset(
             )
         )
         if nonadditive and valid:
-            warn("nonadditive_measure", "لم تُجمع النسب أو المتوسطات أو المقاييس غير القابلة للجمع.")
+            warn(
+                "nonadditive_measure",
+                "لم تُجمع النسب أو المتوسطات أو المقاييس غير القابلة للجمع.",
+            )
         elif mode == "unknown" and valid:
-            warn("unknown_measure_semantics", "حُجب الجمع والمتوسط لبعض الأعمدة لغياب وصف تجميع موثوق.")
+            warn(
+                "unknown_measure_semantics",
+                "حُجب الجمع والمتوسط لبعض الأعمدة لغياب وصف تجميع موثوق.",
+            )
         if not valid:
             warn("insufficient_numeric_values", "بعض الأعمدة لا تحتوي على قيم رقمية صالحة.")
         if comparison_requested and valid < 2:
