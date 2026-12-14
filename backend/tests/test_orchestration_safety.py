@@ -131,6 +131,12 @@ def test_policy_provenance_gate():
     assert not grounded_policy_context(citations, "Maximum is 25% | fabricated 40%")
     assert not grounded_policy_context(citations, "4")
     assert not grounded_policy_context([], "Maximum is 25%")
+    citation_with_article_number = [{
+        "doc_id": "d2", "doc_title": "Article 4", "excerpt": "General instructions",
+    }]
+    assert not grounded_policy_context(
+        citation_with_article_number, "Article 4: General instructions"
+    )
 
 
 def test_agent_cannot_change_route_or_scope():
@@ -202,3 +208,77 @@ def test_reporter_uses_factory_role_and_not_node_name(monkeypatch):
     })
     assert roles == ["reporter"]
     assert result["answer"] == "إجابة من البيانات"
+
+
+def test_specialist_refusal_is_terminal(monkeypatch):
+    def refusing_sql(state):
+        return {
+            "query_results": [{"amount": 42}],
+            "answer": "رفض الوصول",
+            "result_status": "refused",
+            "agent_trace": [{
+                "agent": "sql_agent", "status": "done", "sql": "SELECT 42",
+            }],
+        }
+
+    def forbidden(state):
+        pytest.fail("No specialist should run after a refusal")
+
+    monkeypatch.setattr(graph, "sql_agent_node", refusing_sql)
+    monkeypatch.setattr(graph, "analyst_agent_node", forbidden)
+    monkeypatch.setattr(graph, "reporter_agent_node", forbidden)
+    result = graph.build_graph().invoke({"question": "قارن الإيرادات"})
+    assert result["result_status"] == "refused"
+    assert result["query_results"] == []
+    assert result["agent_trace"][-1]["sql"] is None
+    assert project_chat_result(result)["table"] is None
+
+
+def test_scoped_guard_never_calls_legacy_agent():
+    def forbidden(state):
+        pytest.fail("A legacy agent cannot receive the authorization context")
+
+    result = guarded_agent("sql_agent", forbidden)({
+        "authorization_context": object(),
+    })
+    assert result["result_status"] == "refused"
+
+
+def test_rest_and_sse_agree_after_analyst_failure(client, monkeypatch):
+    from app.api.v1.endpoints import chat as chat_endpoint
+    from app.api.v1.endpoints import stream as stream_endpoint
+
+    def sql(state):
+        return {
+            "query_results": [{"amount": 42}], "answer": "42",
+            "agent_trace": [{"agent": "sql_agent", "status": "done"}],
+        }
+
+    def failure(state):
+        raise RuntimeError("INTERNAL_SECRET_CONNECTION")
+
+    monkeypatch.setattr(graph, "sql_agent_node", sql)
+    monkeypatch.setattr(graph, "analyst_agent_node", failure)
+    compiled = graph.build_graph()
+    monkeypatch.setattr(chat_endpoint, "bayan_graph", compiled)
+    monkeypatch.setattr(stream_endpoint, "bayan_graph", compiled)
+    payload = {"question": "قارن الإيرادات", "conversation_id": "parity-test"}
+    response = client.post("/api/v1/chat", json=payload)
+    assert response.status_code == 200
+    rest = response.json()
+    with client.stream("POST", "/api/v1/chat/stream", json=payload) as response:
+        frames = list(response.iter_text())
+    raw = "".join(frames)
+    assert "INTERNAL_SECRET_CONNECTION" not in raw
+    events = [block for block in raw.split("\n\n") if block.startswith("event: ")]
+    finals = [block for block in events if block.startswith("event: final\n")]
+    assert len(finals) == 1
+    assert not any(block.startswith("event: error\n") for block in events)
+    final = json.loads(finals[0].split("data: ", 1)[1])
+    for key in (
+        "route", "answer", "table", "citations", "result_status", "analysis", "warnings"
+    ):
+        assert rest[key] == final[key]
+    assert final["result_status"] == "partial"
+    assert final["table"]["rows"] == [[42]]
+    assert final["agents"] == ["supervisor", "sql_agent", "analyst_agent", "reporter_agent"]

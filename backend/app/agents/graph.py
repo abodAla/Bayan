@@ -31,6 +31,8 @@ from app.agents.supervisor import (
 
 def route_after_rag(state: AgentState) -> str:
     """تحديد الخطوة التالية بعد وكيل الاسترجاع وفق route_plan وحالة الأدلة."""
+    if state.get("result_status") in ("refused", "clarification"):
+        return END
     route, plan = state.get("route"), state.get("route_plan")
     step = next_step(route, plan, "rag_agent")
     if step == "sql_agent":
@@ -44,6 +46,8 @@ def route_after_rag(state: AgentState) -> str:
 
 def route_after_sql(state: AgentState) -> str:
     """تحديد الخطوة التالية بعد وكيل SQL وفق route_plan."""
+    if state.get("result_status") in ("refused", "clarification"):
+        return END
     route, plan = state.get("route"), state.get("route_plan")
     step = next_step(route, plan, "sql_agent")
     if step == "analyst_agent":
@@ -55,6 +59,8 @@ def route_after_sql(state: AgentState) -> str:
 
 def route_after_analyst(state: AgentState) -> str:
     """Only the planned terminal reporter may follow analysis."""
+    if state.get("result_status") in ("refused", "clarification"):
+        return END
     step = next_step(state.get("route"), state.get("route_plan"), "analyst_agent")
     return "reporter_agent" if step == "reporter_agent" else END
 

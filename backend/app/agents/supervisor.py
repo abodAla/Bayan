@@ -16,7 +16,7 @@ import re
 import time
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.agents.execution_plan import ExecutionPlan, valid_plan
 from app.agents.intent_rules import (
@@ -154,6 +154,8 @@ _CUSTOM_INSTRUCTIONS_TEMPLATE = (
 class SupervisorRouteDecision(BaseModel):
     """قرار التوجيه المهيكل الصادر عن النموذج اللغوي للمشرف."""
 
+    model_config = ConfigDict(extra="forbid", strict=True)
+
     primary_route: Literal[
         "supervisor", "sql_agent", "rag_agent", "analyst_agent", "reporter_agent"
     ] = Field(
@@ -200,7 +202,9 @@ def _render_history_for_prompt(history: list | None) -> str:
 _DATA_SEEKING_HINTS = re.compile(
     r"كم|عدد|أعداد|إحصاء|قائمة|أسماء|نسبة|معدل|رسوم|تقرير|حصر|"
     r"من\s+الطلاب|الطلاب|طلاب|الموظفين|الموظفون|المبيعات|الإيرادات|الشحنات|"
-    r"اللوائح|لائحة|الشروط|شروط|قارن|تحليل|حلّل|رسم بياني",
+    r"اللوائح|لائحة|الشروط|شروط|قارن|تحليل|حلّل|رسم بياني|"
+    r"اعرض|أظهر|اذكر|استعلم|استخرج|العملاء|الطلبات|الفواتير|الأرباح|"
+    r"المخزون|المستندات|البيانات|صدّر|تصدير",
 )
 
 

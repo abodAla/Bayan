@@ -32,7 +32,7 @@ _LABELS = {
 
 def _failure(name: str, state: AgentState, started: float, code: str) -> dict:
     usable = bool(state.get("query_results") or state.get("citations"))
-    message = f"تعذر استكمال { _LABELS[name] }."
+    message = f"تعذر استكمال {_LABELS[name]}."
     answer = (state.get("answer") or "").strip() if usable else ""
     update = {
         "answer": f"{answer}\n\n{message}".strip(),
@@ -64,6 +64,12 @@ def _validate_update(name: str, update: dict) -> dict:
     entry = AgentTraceEntry.model_validate(entries[0])
     if entry.agent != name or entry.status not in ("done", "failed", "skipped"):
         raise ValueError("Invalid specialist trace")
+    # Retain existing optional diagnostic fields, while ensuring a plain dict.
+    raw_entry = entries[0]
+    update["agent_trace"] = [
+        {**raw_entry, **entry.model_dump()} if isinstance(raw_entry, dict)
+        else entry.model_dump()
+    ]
     if "answer" in update and not isinstance(update["answer"], str):
         raise ValueError("Invalid answer")
     if "error" in update and not isinstance(update["error"], str):
@@ -101,12 +107,28 @@ def guarded_agent(name: str, node: Callable[[AgentState], dict]) -> Callable:
     """Return a LangGraph node with scoped writes, safe trace and no hidden retries."""
     def run(state: AgentState) -> dict:
         started = time.perf_counter()
-        # Copy mutable inputs to stop accidental changes outside node-owned outputs.
-        # Server-only identity is never sent through a specialist on this demo path.
-        local = deepcopy(dict(state))
-        if name in ("sql_agent", "rag_agent") and state.get("resolved_question"):
-            local["question"] = state["resolved_question"]
+        if state.get("authorization_context") is not None:
+            # Until the grant-aware services are integrated, never invoke legacy agents
+            # for an explicitly scoped request (even when called outside build_graph).
+            update = _failure(name, state, started, "scope_not_integrated")
+            update.update(
+                answer="مسار التفويض المؤسسي غير متاح؛ لم تُقرأ أي بيانات.",
+                result_status="refused",
+            )
+            return update
+        if state.get("result_status") in ("refused", "clarification"):
+            return {
+                "agent_trace": [{
+                    "agent": name, "status": "skipped",
+                    "note": "لم ينفذ الوكيل بعد انتهاء الطلب",
+                    "duration_ms": 0,
+                }],
+            }
         try:
+            # Copy mutable inputs to prevent accidental mutation of shared evidence.
+            local = deepcopy(dict(state))
+            if name in ("sql_agent", "rag_agent") and state.get("resolved_question"):
+                local["question"] = state["resolved_question"]
             update = node(local)
         except Exception as exc:  # noqa: BLE001
             logger.warning("Agent %s failed (%s)", name, type(exc).__name__)
@@ -128,6 +150,19 @@ def guarded_agent(name: str, node: Callable[[AgentState], dict]) -> Callable:
                 failure["citations"] = update["citations"]
                 failure["result_status"] = "partial"
             return failure
+        if update.get("result_status") == "refused":
+            # Refusal is terminal and must not forward new evidence to another agent.
+            if name == "sql_agent":
+                update.update(query_results=[], sql_query="", rows_truncated=False)
+            elif name == "rag_agent":
+                update.update(citations=[], rag_context=[], policy_context="")
+            elif name == "analyst_agent":
+                update["analysis"] = None
+            elif name == "reporter_agent":
+                update["report"] = None
+            update["agent_trace"][0].update(sql=None, rows_count=None)
+        if state.get("result_status") == "partial" and update.get("result_status") == "success":
+            update["result_status"] = "partial"
         return update
 
     return run
