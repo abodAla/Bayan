@@ -7,6 +7,8 @@
  */
 
 import type { ChatMessage, MetaPayload } from "@/types";
+import { forLocalHistory } from "./structured-result";
+import { normalizeMessages } from "./chat-session";
 
 const HISTORY_KEY = "bayan_chat_history_v1";
 const SESSION_PREFIX = "bayan_chat_session_v1_";
@@ -106,7 +108,7 @@ export function loadConversation(id: string): StoredConversation | null {
       id: parsed.id,
       conversationId: typeof parsed.conversationId === "string" ? parsed.conversationId : null,
       meta: parsed.meta && typeof parsed.meta === "object" ? (parsed.meta as MetaPayload) : null,
-      messages: parsed.messages,
+      messages: normalizeMessages(parsed.messages),
       updatedAt: Number(parsed.updatedAt) || 0,
     };
   } catch {
@@ -130,7 +132,9 @@ export function saveConversation(
   try {
     store.setItem(
       sessionKey(id),
-      JSON.stringify({ ...session, id, updatedAt: summary.updatedAt })
+      JSON.stringify({
+        ...session, messages: session.messages.map(forLocalHistory), id, updatedAt: summary.updatedAt,
+      })
     );
   } catch {
     return; // لا تُفسد الفهرس إذا فشل المحتوى

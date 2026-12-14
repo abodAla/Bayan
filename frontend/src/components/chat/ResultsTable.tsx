@@ -8,9 +8,10 @@ import { AlertTriangle, Check, Download, Table, Table2 } from "lucide-react";
 interface ResultsTableProps {
   table?: TablePayload | null;
   className?: string;
+  allowExport?: boolean;
 }
 
-export function ResultsTable({ table, className = "" }: ResultsTableProps) {
+export function ResultsTable({ table, className = "", allowExport = true }: ResultsTableProps) {
   const [exported, setExported] = useState(false);
 
   if (!table || typeof table !== "object") return null;
@@ -47,7 +48,7 @@ export function ResultsTable({ table, className = "" }: ResultsTableProps) {
           {rowCount} {rowCount === 1 ? "صف" : "صفوف"}
         </span>
 
-        {rowCount > 0 && (
+        {allowExport && rowCount > 0 && (
           <button
             type="button"
             className="cx-act cx-results-action"

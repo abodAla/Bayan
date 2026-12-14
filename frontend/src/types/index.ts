@@ -252,6 +252,8 @@ export interface ChatMessage extends ResultFields {
   route?: string;
   agents?: string[];
   durationMs?: number | null;
+  /** Structured evidence is not persisted in browser history. */
+  structuredResultExpired?: boolean;
   isStreaming?: boolean;
   /** Set when the reader stopped the stream before the answer completed. */
   stopped?: boolean;
