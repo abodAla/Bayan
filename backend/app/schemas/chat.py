@@ -132,6 +132,91 @@ class TablePayload(BaseModel):
         return cls(columns=columns, rows=rows, truncated=display_truncated)
 
 
+class OutlierItem(BaseModel):
+    """عنصر قيمة شاذة مكتشفة إحصائياً في نتائج الاستعلام (عقد Sprint 3 — FR-22 / UC-03)."""
+
+    row_label: str = Field(min_length=1, description="وصف الصف أو الكيان الحامل للقيمة الشاذة")
+    column: str = Field(min_length=1, description="اسم العمود الرقمي محل الشذوذ")
+    value: float = Field(description="القيمة الرقمية المرصودة")
+    score: float | None = Field(
+        default=None,
+        description="معامل الانحراف الإحصائي (IQR أو Z-score) إن حُسب",
+    )
+    reason: str = Field(default="", description="تفسير عربي موجز لسبب اعتبار القيمة شاذة")
+
+
+class AnalysisPayload(BaseModel):
+    """مخرجات وكيل المحلل الإحصائية (عقد Sprint 3 المجمد — ADR-011 / UC-03 / FR-21..22).
+
+    ينتجه analyst_agent من query_results حصراً دون استحداث بيانات، ويستهلكه
+    reporter_agent لصياغة التقرير النهائي ونقطتا ChatResponse وSSE (حدث final).
+    """
+
+    summary: str = Field(default="", description="قراءة تحليلية عربية موجزة للنتائج والاتجاهات")
+    metrics: dict[str, float | int | str] = Field(
+        default_factory=dict,
+        description="مؤشرات إحصائية محسوبة (مجموع، متوسط، وسيط، أعلى، أدنى، ...)",
+    )
+    outliers: list[OutlierItem] = Field(
+        default_factory=list,
+        description="قائمة القيم الشاذة المكتشفة لتنبيه المستخدم (FR-22)",
+    )
+    trend: str | None = Field(
+        default=None,
+        description="الاتجاه العام إن وُجدت سلسلة زمنية أو دفعات (تصاعدي / تنازلي / مستقر)",
+    )
+
+
+class ChartPayload(BaseModel):
+    """مواصفة الرسم البياني المشتقة من النتائج (عقد Sprint 3 المجمد — ADR-011 / FR-23, FR-25).
+
+    أنواع الرسم المعتمدة وفق الفصل الرابع من الوثيقة:
+      - bar     : شريطي للمقارنات الفئوية
+      - line    : خطي للسلاسل الزمنية والدفعات
+      - pie     : دائري لنسب التوزيع من كل
+      - scatter : مبعثر للعلاقة بين متغيرين رقميين
+    """
+
+    chart_type: Literal["bar", "line", "pie", "scatter"] = Field(
+        description="نوع الرسم البياني الأنسب لشكل البيانات"
+    )
+    title: str = Field(min_length=1, description="عنوان عربي واضح للرسم البياني")
+    x_label: str = Field(default="", description="تسمية المحور الأفقي بالعربية")
+    y_label: str = Field(default="", description="تسمية المحور الرأسي بالعربية")
+    labels: list[str] = Field(
+        default_factory=list,
+        description="تسميات الفئات أو النقاط الزمنية بترتيب العرض",
+    )
+    values: list[float] = Field(
+        default_factory=list,
+        description="القيم الرقمية المقابلة لكل تسمية بنفس الترتيب",
+    )
+    series_name: str = Field(default="", description="اسم السلسلة الرقمية المعروضة")
+
+
+class ReportArtifact(BaseModel):
+    """ملف تقرير رسمي جاهز للتنزيل ينتجه وكيل التقارير (عقد Sprint 3 — UC-03 / FR-23, FR-24).
+
+    يدعم إخراج التقرير الرسمي المنسق مسبقاً بترويسة وشعار وتذييل المؤسسة بصيغة Word (.docx)
+    أو الصيغ المساندة (PDF / Excel / CSV) مع رابط تنزيل محمي بالجلسة عبر /api/v1/reports.
+    """
+
+    report_id: str = Field(min_length=1, description="معرّف التقرير الفريد للتنزيل والتدقيق")
+    title: str = Field(min_length=1, description="عنوان التقرير الرسمي بالعربية")
+    filename: str = Field(
+        min_length=1,
+        description="اسم الملف المقترح عند التنزيل (مثل report.docx)",
+    )
+    format: Literal["docx", "pdf", "xlsx", "csv"] = Field(
+        default="docx",
+        description="صيغة ملف التقرير الرسمي (افتراضياً Word docx)",
+    )
+    download_url: str = Field(
+        min_length=1,
+        description="مسار التنزيل المحمي (مثال: /api/v1/reports/{report_id}/download)",
+    )
+
+
 class ChatResponse(BaseModel):
     """استجابة المحادثة النهائية."""
 
@@ -150,4 +235,16 @@ class ChatResponse(BaseModel):
     citations: list[CitationItem] = Field(
         default_factory=list,
         description="المصادر المرجعية الموثّقة إن وُجدت (مسار RAG) — للعرض في الواجهات",
+    )
+    analysis: AnalysisPayload | None = Field(
+        default=None,
+        description="ملخص التحليل الإحصائي والقيم الشاذة إن شارك وكيل المحلل (Sprint 3)",
+    )
+    chart: ChartPayload | None = Field(
+        default=None,
+        description="مواصفة الرسم البياني المقترح إن وُجدت بيانات تجميعية مناسبة (Sprint 3)",
+    )
+    report: ReportArtifact | None = Field(
+        default=None,
+        description="ملف التقرير الرسمي المولَّد (Word/PDF/...) الجاهز للتنزيل عند طلب تقرير رسمي",
     )

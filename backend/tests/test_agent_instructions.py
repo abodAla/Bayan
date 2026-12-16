@@ -101,7 +101,7 @@ def test_update_requires_authentication_and_platform_admin_role(instructions_api
 def test_unknown_agent_returns_404(instructions_api):
     client, headers = instructions_api
     response = client.put(
-        f"{BASE}/analyst_agent",  # ليس في السجل بعد (هيكل Sprint 3)
+        f"{BASE}/unknown_agent",
         json={"instructions": "توجيه تجريبي جديد تماماً"},
         headers=headers["admin"],
     )

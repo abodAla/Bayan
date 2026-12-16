@@ -52,6 +52,61 @@ export interface TablePayload {
 }
 
 /**
+ * عنصر قيمة شاذة مكتشفة إحصائياً (OutlierItem — Sprint 3 / FR-22)
+ * متطابق حرفياً مع backend/app/schemas/chat.py: OutlierItem
+ */
+export interface OutlierItem {
+  row_label: string;
+  column: string;
+  value: number;
+  score?: number | null;
+  reason?: string;
+}
+
+/**
+ * مخرجات وكيل المحلل الإحصائية (AnalysisPayload — Sprint 3 / UC-03)
+ * متطابق حرفياً مع backend/app/schemas/chat.py: AnalysisPayload
+ */
+export interface AnalysisPayload {
+  summary?: string;
+  metrics?: Record<string, number | string>;
+  outliers?: OutlierItem[];
+  trend?: string | null;
+}
+
+/** نوع الرسم البياني المعتمد وفق وثيقة التصميم */
+export type ChartType = "bar" | "line" | "pie" | "scatter";
+
+/**
+ * مواصفة الرسم البياني التلقائي (ChartPayload — Sprint 3 / FR-23, FR-25)
+ * متطابق حرفياً مع backend/app/schemas/chat.py: ChartPayload
+ */
+export interface ChartPayload {
+  chart_type: ChartType;
+  title: string;
+  x_label?: string;
+  y_label?: string;
+  labels?: string[];
+  values?: number[];
+  series_name?: string;
+}
+
+/** صيغ ملفات التقارير الرسمية المعتمدة */
+export type ReportFormat = "docx" | "pdf" | "xlsx" | "csv";
+
+/**
+ * ملف تقرير رسمي جاهز للتنزيل ينتجه وكيل التقارير (ReportArtifact — Sprint 3 / UC-03, FR-24)
+ * متطابق حرفياً مع backend/app/schemas/chat.py: ReportArtifact
+ */
+export interface ReportArtifact {
+  report_id: string;
+  title: string;
+  filename: string;
+  format?: ReportFormat;
+  download_url: string;
+}
+
+/**
  * دور واحد من سياق المحادثة السابق — يُرسل ليفهم المشرف الإحالات والضمائر
  * متطابق مع backend/app/schemas/chat.py: ChatTurn
  */
@@ -106,6 +161,9 @@ export interface FinalPayload {
   agents: string[];
   table?: TablePayload | null;
   citations?: CitationItem[];
+  analysis?: AnalysisPayload | null;
+  chart?: ChartPayload | null;
+  report?: ReportArtifact | null;
 }
 
 /**
@@ -128,6 +186,9 @@ export interface ChatResponse {
   agent_trace: AgentTraceEntry[];
   table?: TablePayload | null;
   citations?: CitationItem[];
+  analysis?: AnalysisPayload | null;
+  chart?: ChartPayload | null;
+  report?: ReportArtifact | null;
 }
 
 /**
@@ -151,6 +212,9 @@ export interface ChatMessage {
   timestamp: number;
   table?: TablePayload | null;
   citations?: CitationItem[];
+  analysis?: AnalysisPayload | null;
+  chart?: ChartPayload | null;
+  report?: ReportArtifact | null;
   agentTrace?: AgentTraceEntry[];
   route?: string;
   agents?: string[];

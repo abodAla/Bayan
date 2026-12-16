@@ -54,10 +54,18 @@ router = APIRouter(
 )
 
 _CONTENT_TYPES = UploadDocumentLoader.media_types
-_DOCUMENT_MANAGER_ROLE = "platform_admin"
+_DOCUMENT_MANAGER_ROLES = frozenset({"platform_admin", "owner", "admin", "analyst"})
+_DOCUMENT_UPLOAD_PERMISSION = "documents.upload"
 _MANAGED_LEVELS = PUBLIC_SECURITY_LEVELS | {UPLOAD_SECURITY_LEVEL}
 # تصنيفات الرفع المتاحة للمشغل: عام (يستجيب في المحادثة) أو داخلي (إداري فقط)
 _UPLOAD_LEVELS = frozenset({"عام", UPLOAD_SECURITY_LEVEL})
+
+
+def _can_manage_documents(principal: Principal) -> bool:
+    return bool(
+        principal.roles & _DOCUMENT_MANAGER_ROLES
+        or _DOCUMENT_UPLOAD_PERMISSION in principal.permissions
+    )
 
 
 def _document_scope(
@@ -66,7 +74,7 @@ def _document_scope(
 ) -> TenantScope:
     try:
         levels = PUBLIC_SECURITY_LEVELS
-        if _DOCUMENT_MANAGER_ROLE in principal.roles:
+        if _can_manage_documents(principal):
             levels = _MANAGED_LEVELS
         scope = TenantScope(principal.tenant_id, levels)
         if scope.tenant_id != principal.tenant_id:
@@ -82,8 +90,8 @@ def _manager_scope(
     scope: Annotated[TenantScope, Depends(_document_scope)],
     principal: Annotated[Principal, Depends(_require_principal)],
 ) -> TenantScope:
-    if _DOCUMENT_MANAGER_ROLE not in principal.roles:
-        raise HTTPException(403, detail="إدارة المستندات تتطلب دور مدير المنصة")
+    if not _can_manage_documents(principal):
+        raise HTTPException(403, detail="إدارة المستندات تتطلب صلاحية إدارة أو رفع المستندات")
     return scope
 
 

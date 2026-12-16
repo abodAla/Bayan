@@ -38,6 +38,9 @@ class AgentState(TypedDict, total=False):
     conversation_id: str
     history: list[dict[str, str]]
     tenant_id: str
+    # مشاهد الكتالوج المسموحة لصاحب الجلسة حصرًا (فتحة الأدوار RBAC — ADR-009):
+    # None يعني كل مشاهد كتالوج المستأجر (سلوك ما قبل نظام الأدوار).
+    allowed_views: list[str]
     route: str
     route_plan: list[str]
     sql_query: str
@@ -46,6 +49,11 @@ class AgentState(TypedDict, total=False):
     rag_context: Annotated[list[str], operator.add]
     citations: Annotated[list[dict[str, Any]], operator.add]
     policy_context: str
+    # عقود Sprint 3 المجمدة (ADR-011 — UC-03 / FR-21..25):
+    # يكتبها analyst_agent وreporter_agent وتستهلكها نقاط البث والاستجابة
+    analysis: dict[str, Any]
+    chart: dict[str, Any]
+    report: dict[str, Any]
     answer: str
     agent_trace: Annotated[list[dict[str, Any]], operator.add]
     error: str

@@ -234,6 +234,10 @@ export function ChatInterface() {
                 table: finalData.table || null,
                 // المصادر المرجعية الموثقة من وكيل RAG — اختيارية في العقد
                 citations: finalData.citations || [],
+                // مخرجات وكيل المحلل والرسم البياني وملف التقرير الرسمي (Sprint 3 — اختيارية)
+                analysis: finalData.analysis || null,
+                chart: finalData.chart || null,
+                report: finalData.report || null,
                 route: finalData.route,
                 agents: finalData.agents,
                 durationMs: totalDuration,

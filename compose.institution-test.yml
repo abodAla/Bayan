@@ -1,0 +1,59 @@
+name: bayan-institution-test
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: bayan
+      POSTGRES_DB: bayan_ui_test
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        export POSTGRES_PASSWORD=$$(cat /proc/sys/kernel/random/uuid)
+        exec docker-entrypoint.sh postgres -c listen_addresses='' -c unix_socket_directories=/var/run/postgresql
+    volumes:
+      - test-db:/var/lib/postgresql/data
+      - test-socket:/var/run/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "/var/run/postgresql", "-U", "bayan", "-d", "bayan_ui_test"]
+      interval: 3s
+      timeout: 3s
+      retries: 25
+  api:
+    build: ./backend
+    ports: ["127.0.0.1:8100:8000"]
+    environment:
+      DATABASE_URL: postgresql://bayan@/bayan_ui_test?host=/var/run/postgresql
+      CORS_ORIGINS: http://localhost:3100
+      CATALOG_SOURCE: static_v1
+      CATALOG_TENANT_ID: university-demo
+      LLM_PROVIDER: mock
+    volumes:
+      - test-socket:/var/run/postgresql
+      - ./tools/institution-ui/owner.py:/app/test_ui_owner.py:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/openapi.json', timeout=5).close()"]
+      interval: 5s
+      timeout: 8s
+      retries: 30
+  web:
+    build:
+      context: ./frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:8100
+    ports: ["127.0.0.1:3100:3000"]
+    environment:
+      HOSTNAME: 0.0.0.0
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/settings/members').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 6s
+      retries: 20
+volumes:
+  test-db:
+  test-socket:

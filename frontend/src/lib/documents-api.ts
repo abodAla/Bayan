@@ -16,6 +16,7 @@ export interface DocumentSummary {
 export const MAX_DOCUMENT_BYTES = 2 * 1024 * 1024;
 export const DOCX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export const PDF_CONTENT_TYPE = "application/pdf";
 
 /** التصنيف الأمني للرفع — عام متاح في المحادثة، وداخلي للإدارة فقط. */
 export type DocumentSecurityLevel = "عام" | "داخلي";
@@ -29,7 +30,7 @@ const STATUS_MESSAGES: Record<number, string> = {
   404: "المستند المطلوب غير موجود أو لم يعد متاحًا.",
   409: "إعداد خدمة الفهرسة لا يتوافق مع المستند الحالي.",
   413: "حجم الملف يتجاوز الحد المسموح وهو 2 ميجابايت.",
-  415: "صيغة المستند غير مدعومة. استخدم TXT أو DOCX فقط.",
+  415: "صيغة المستند غير مدعومة. استخدم TXT أو DOCX أو PDF فقط.",
   422: "الملف أو بيانات الطلب غير صالحة للفهرسة.",
   500: "تعذرت عملية المستندات بسبب خطأ في الخادم.",
   503: "خدمة فهرسة المستندات غير متاحة مؤقتًا.",
@@ -132,6 +133,7 @@ export function validateUploadFile(file: File): {
   const extension = filename.slice(filename.lastIndexOf(".")).toLowerCase();
   if (extension === ".txt") return { filename, contentType: "text/plain" };
   if (extension === ".docx") return { filename, contentType: DOCX_CONTENT_TYPE };
+  if (extension === ".pdf") return { filename, contentType: PDF_CONTENT_TYPE };
   throw new DocumentsApiError(STATUS_MESSAGES[415], 415);
 }
 

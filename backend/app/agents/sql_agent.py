@@ -1,20 +1,7 @@
-"""وكيل SQL — يحوّل السؤال العربي إلى استعلام آمن فوق Smart Views.
+"""وكيل SQL مع نطاق مؤسسة موثق وتقنيع النتائج قبل خروجها من الخادم.
 
-Sprint 1 — التوليد الحقيقي عبر LLM + تحقق AST + إصلاح ذاتي:
-  1. مطابقة مفاهيم أولية من الكتالوج لتحديد المشاهد المرشحة.
-  2. توليد SQL عبر get_llm("sql") حصراً (ADR-002).
-  3. تحقق AST عبر sqlglot: SELECT/CTE/UNION فقط، مصادر الكتالوج فقط، LIMIT إجباري.
-  4. إصلاح ذاتي: حتى 3 محاولات كلية مع تغذية راجعة بالخطأ.
-  5. تنفيذ فعلي عبر دور bayan_reader (قراءة فقط، مهلة 5 ثوانٍ).
-
-إصلاحات PR2:
-  - LIMIT يُضاف عبر شجرة AST (بدل اللصق النصي) → يصمد مع تعليقات -- في نهاية الرد.
-  - فحص الفاصلة (;) ينقل إلى ما بعد التحليل الشجري → لا يرفض ; داخل نصوص.
-  - rows_truncated وexec_sql يُحسبان عبر AST → يصمدان مع CTE والتعليقات.
-  - UNION بين المشاهد المسموحة مقبول الآن.
-
-الملفات المحظورة (ADR-004): state.py, events.py, graph.py, supervisor.py,
-  api/v1/router.py, schemas/chat.py, llm/provider.py, llm/mock.py, sql_catalog.py
+دوال التحقق التجريبية القديمة متاحة لاختبارات التوافق. تمر العقدة حصراً
+عبر بوابة تقرأ فهرس المؤسسة وتربط خطة الأعمدة بالنتيجة الفعلية.
 """
 
 import re
@@ -25,16 +12,15 @@ import psycopg
 import sqlglot
 import sqlglot.expressions as exp
 
-from app.agents.sql_catalog import CatalogEntry, get_catalog
+from app.agents.sql_catalog import CatalogEntry
 from app.agents.state import AgentState
 from app.core.config import get_settings
-from app.llm.prompts.sql_generation import (
-    PROMPT_VERSION,
-    build_repair_message,
-    build_sql_messages,
-)
+from app.llm.prompts.sql_generation import PROMPT_VERSION, build_repair_message
 from app.llm.provider import get_llm
 from app.services.agent_instructions.service import effective_instructions
+from app.services.auth.security.agent_access import query_gateway
+from app.services.auth.security.gateway import ProjectionRejected
+from app.services.auth.security.masking import redact_text
 
 SQL_AGENT_NAME = "sql_agent"
 
@@ -248,180 +234,56 @@ def _extract_sql_from_response(content: str | list) -> str:
 # ---------------------------------------------------------------------------
 
 def sql_agent_node(state: AgentState) -> dict:
-    """عقدة وكيل SQL — Sprint 1: توليد LLM + تحقق AST + حلقة إصلاح ذاتي (حتى 3 محاولات)."""
-    question = state.get("question", "")
-    policy_context = (state.get("policy_context") or "").strip()
-    effective_question = (
-        f"{question}\n\n[معيار مستخرج من اللائحة لتطبيقه في الشرط]: {policy_context}"
-        if policy_context
-        else question
-    )
+    """Release only checked rows, sanitized summaries and a literal-free SQL preview."""
     started = time.perf_counter()
-    settings = get_settings()
-    max_rows = getattr(settings, "sql_max_rows", 1000)
+    attempt = 0
 
-    # 1. قراءة الكتالوج المجمد
-    catalog = get_catalog()
-    allowed_views = [entry.view for entry in catalog]
-
-    # 2. تحديد المشاهد المرشحة بمطابقة المفاهيم
-    candidate_views = _select_candidate_views(effective_question, catalog)
-
-    # 3. بناء الرسائل التأسيسية — مع توجيهات مدير المنصة إن وُجدت (هندسة الأوامر)
-    llm = get_llm("sql")
-    try:
-        custom_instructions = effective_instructions(SQL_AGENT_NAME)
-    except Exception:  # noqa: BLE001 — التوجيه الافتراضي يكفي عند أي خلل
-        custom_instructions = ""
-    messages = build_sql_messages(
-        effective_question,
-        candidate_views,
-        max_rows=max_rows,
-        custom_instructions=custom_instructions,
-    )
-
-    last_sql = ""
-    last_error = ""
-
-    # حلقة الإصلاح الذاتي — 3 محاولات إجمالية كحد أقصى (FR-14)
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        if attempt > 1:
-            # إضافة رسالة التغذية الراجعة بالخطأ في المحاولة التالية
-            messages.append(build_repair_message(last_error, attempt))
-
-        # أ. استدعاء النموذج اللغوي
-        try:
-            response = llm.invoke(messages)
-            raw_sql = _extract_sql_from_response(
-                response.content if hasattr(response, "content") else str(response)
-            )
-            last_sql = raw_sql
-            messages.append({"role": "assistant", "content": raw_sql})
-        except Exception as exc:
-            last_error = f"خطأ في استدعاء النموذج: {exc}"
-            continue
-
-        # ب. تحقق AST — يمنع أي عبارة ضارة أو خارج الكتالوج
-        try:
-            safe_sql = validate_sql_ast(raw_sql, allowed_views, max_rows)
-            last_sql = safe_sql
-        except ValueError as exc:
-            last_error = str(exc)
-            continue
-
-        # ج. تنفيذ الاستعلام مع فحص الاقتصاص الدقيق (Sentinel lookahead)
-        try:
-            # نتحقق إن كان الاستعلام يحوي LIMIT صريح أصغر من السقف
-            # كشف الاقتصاص بيقين عبر AST — يصمد مع CTE والتعليقات وUNION (PR2)
-            has_explicit_smaller_limit = False
-            sentinel_stmt = safe_sql  # الاستعلام الفعلي المُنفَّذ (max_rows+1 للكشف)
-            try:
-                parsed = sqlglot.parse(safe_sql, dialect="postgres")
-                if parsed and parsed[0]:
-                    stmt_parsed = parsed[0]
-                    limit_node = stmt_parsed.args.get("limit")
-                    if limit_node is not None:
-                        try:
-                            limit_val = int(limit_node.expression.this)
-                            if limit_val < max_rows:
-                                has_explicit_smaller_limit = True
-                        except Exception:
-                            pass
-                    if not has_explicit_smaller_limit:
-                        # استبدل LIMIT بـ max_rows+1 عبر AST — لا نصياً
-                        sentinel = stmt_parsed.limit(max_rows + 1)
-                        sentinel_stmt = sentinel.sql(dialect="postgres")
-            except Exception:
-                pass
-
-            exec_sql = sentinel_stmt
-
-            rows, duration_s = execute_readonly(exec_sql)
-
-            # دقة الاقتصاص: إذا كانت الصفوف الفعلية أكبر من max_rows
-            if len(rows) > max_rows:
-                rows_truncated = True
-                rows = rows[:max_rows]
-            else:
-                rows_truncated = False
-
-            # بناء ملخص نصي أنيق للبيانات المسترجعة ليظهر مباشرة في واجهة المحادثة
-            if rows:
-                lines = [f"نفّذت استعلاماً آمناً ({len(rows)} صف خلال {duration_s} ثانية):\n"]
-                for i, r in enumerate(rows[:10], start=1):
-                    row_str = " | ".join(f"{k}: {v}" for k, v in r.items())
-                    lines.append(f"{i}. {row_str}")
-                if len(rows) > 10:
-                    lines.append(f"\n... و {len(rows) - 10} صفاً إضافياً.")
-                answer_text = "\n".join(lines)
-            else:
-                answer_text = (
-                    f"نفّذت استعلاماً آمناً خلال {duration_s} ثانية، "
-                    "ولم يتم العثور على صفوف مطابقة."
-                )
-
-            # نجاح التنفيذ!
-            return {
-                "sql_query": safe_sql,
-                "query_results": rows,
-                "rows_truncated": rows_truncated,
-                "answer": answer_text,
-                "agent_trace": [{
-                    "agent": SQL_AGENT_NAME,
-                    "note": (
-                        f"تنفيذ قراءة فقط: {len(rows)} صف "
-                        f"(المحاولة {attempt} من {MAX_ATTEMPTS})"
-                    ),
-                    "status": "done",
-                    "sql": safe_sql,
-                    "rows_count": len(rows),
-                    "attempts": attempt,
-                    "duration_ms": int((time.perf_counter() - started) * 1000),
-                    "prompt_version": PROMPT_VERSION,
-                }],
-            }
-        except psycopg.OperationalError:
-            # تعذر الاتصال بالقاعدة — ليس خطأ استعلام، فلا داعي لـ 3 محاولات
-            return {
-                "sql_query": safe_sql,
-                "query_results": [],
-                "rows_truncated": False,
-                "answer": (
-                    "قاعدة بيانات الجامعة التجريبية غير متاحة. "
-                    "جهّزها بأمر: make dev-db ثم أعد سؤالك."
-                ),
-                "error": "db_unavailable",
-                "agent_trace": [{
-                    "agent": SQL_AGENT_NAME,
-                    "note": "تعذر الاتصال بقاعدة الجامعة (5433) — شغّل make dev-db",
-                    "status": "failed",
-                    "sql": safe_sql,
-                    "attempts": attempt,
-                    "prompt_version": PROMPT_VERSION,
-                    "duration_ms": int((time.perf_counter() - started) * 1000),
-                }],
-            }
-        except psycopg.Error as exc:
-            last_error = f"خطأ SQL في التنفيذ: {exc.diag.message_primary or exc}"
-            continue
-
-    # استنفاد جميع المحاولات الثلاث (FR-14)
-    return {
-        "sql_query": last_sql,
-        "query_results": [],
-        "rows_truncated": False,
-        "answer": (
-            "اعتذر، لم أتمكن من توليد استعلام صحيح بعد 3 محاولات. "
-            "يرجى إعادة صياغة السؤال أو تحديد المعلومات المطلوبة بدقة أكبر."
-        ),
-        "error": last_error,
-        "agent_trace": [{
-            "agent": SQL_AGENT_NAME,
-            "note": f"استنفاد {MAX_ATTEMPTS} محاولات: {last_error}",
-            "status": "failed",
-            "sql": last_sql,
-            "attempts": MAX_ATTEMPTS,
-            "prompt_version": PROMPT_VERSION,
+    def trace(status, note, sql="", count=0):
+        return [{
+            "agent": SQL_AGENT_NAME, "status": status, "note": note, "sql": sql,
+            "rows_count": count, "attempts": attempt, "prompt_version": PROMPT_VERSION,
             "duration_ms": int((time.perf_counter() - started) * 1000),
-        }],
+        }]
+
+    try:
+        gateway = query_gateway(state.get("tenant_id", ""))
+        maximum = get_settings().sql_max_rows
+        question = state.get("question", "")
+        if state.get("policy_context"):
+            question += "\nمعيار اللائحة: " + state["policy_context"]
+        messages = gateway.prompt(question, maximum)
+        try:
+            instructions = effective_instructions(SQL_AGENT_NAME)
+            if instructions:
+                messages[0]["content"] += "\n" + redact_text(instructions)
+        except Exception:
+            pass
+        llm = get_llm("sql")
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            if attempt > 1:
+                messages.append(build_repair_message("راجع المشاهد والأعمدة المسموحة.", attempt))
+            response = llm.invoke(messages)
+            query = _extract_sql_from_response(getattr(response, "content", response))
+            try:
+                result = gateway.execute(query, maximum)
+            except ProjectionRejected:
+                continue
+            rows = result.rows
+            lines = [f"عدد النتائج: {len(rows)}" if rows else "لم يتم العثور على صفوف مطابقة."]
+            for row in rows[:10]:
+                lines.append(" | ".join(f"{k}: {v}" for k, v in row.items()))
+            return {
+                "sql_query": result.preview, "query_results": rows,
+                "rows_truncated": result.truncated, "answer": "\n".join(lines),
+                "agent_trace": trace("done", "قراءة محكومة", result.preview, len(rows)),
+            }
+    except Exception:
+        # Driver and model errors may contain raw values. Never echo them to a
+        # later attempt, the graph, logs, stream or conversation history.
+        pass
+    return {
+        "sql_query": "", "query_results": [], "rows_truncated": False,
+        "answer": "اعتذر، تعذر تنفيذ الاستعلام ضمن الصلاحيات المتاحة.",
+        "error": "query_unavailable",
+        "agent_trace": trace("failed", "توقف الاستعلام دون عرض بيانات."),
     }

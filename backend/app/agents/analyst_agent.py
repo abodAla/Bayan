@@ -16,17 +16,22 @@ ANALYST_AGENT_NAME = "analyst_agent"
 
 
 def analyst_agent_node(state: AgentState) -> dict:
-    """عقدة المحلل — تحليل النتائج واقتراح الرسوم (قيد الإنشاء)."""
-    # TODO(Sprint 3):
-    #   1) pattern = detect_pattern(state["query_results"])
-    #   2) insight = llm.analyze(question, results)
-    #   3) chart = chart_engine.recommend(pattern, results)
-    return {
-        "answer": "وكيل المحلل هيكل فقط — التحليل والرسوم تُبنى في Sprint 3.",
+    """عقدة المحلل — تمرير آمن متوافق مع عقد Sprint 3 حتى استكمال المنطق الإحصائي.
+
+    تحترم عقد السلسلة (sql_agent -> analyst_agent -> reporter_agent):
+    إذا وُجدت إجابة أولية من عقدة سابقة لا تطمسها، وتعيد أثر التنفيذ وفق العقد.
+    """
+    output: dict = {
         "agent_trace": [
             {
                 "agent": ANALYST_AGENT_NAME,
-                "note": "هيكل فقط: التحليل والرسوم تُبنى في Sprint 3",
+                "status": "done",
+                "note": "تمرير النتائج إلى المُعِدّ (سقالة التحليل والرسوم — Sprint 3)",
             }
         ],
     }
+    if not (state.get("answer") or "").strip():
+        output["answer"] = (
+            "وكيل المحلل هيكل جاهز — التحليل الإحصائي والرسوم قيد الاستكمال في Sprint 3."
+        )
+    return output

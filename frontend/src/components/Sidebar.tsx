@@ -1,15 +1,22 @@
 "use client";
 
+/** الشريط الجانبي لبيان — سجل محادثات حقيقي من الخادم لا بيانات مختلقة.
+
+توصية الفصل الثامن (صحة الواجهة): حُذف السجل الوهمي الثابت وحُذفت الروابط
+إلى صفحات غير موجودة؛ «المحادثات السابقة» تُقرأ الآن من السجل الخادمي
+باسم المستخدم المصادق (ADR-009) — وبلا جلسة تظهر دعوة الدخول فقط.
+ */
+
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import {
-  Home, BookOpen, Settings, MessageSquare, PlusCircle, GraduationCap, BookOpenCheck, X,
+  Home, BookOpen, Settings, Clock3, MessageSquare, PlusCircle, GraduationCap, BookOpenCheck, X,
   Sparkles,
 } from "lucide-react";
-import type { ReactNode, Ref } from "react";
+import { useCallback, useEffect, useState, type ReactNode, type Ref } from "react";
 import { isSettingsTrailRoute } from "@/lib/settings-navigation";
-import { recentConversations, formatRelativeTime, type ConversationSummary } from "@/lib/chat/chat-history";
+import { getApiBaseUrl } from "@/lib/chat/sse-client";
+import { getStoredToken } from "@/lib/auth-token";
 
 export type Screen = "chat" | "admin";
 
@@ -19,19 +26,104 @@ type SidebarProps = {
   asideRef?: Ref<HTMLElement>;
 };
 
+interface ServerConversation {
+  conversation_id: string;
+  title: string;
+  last_message_at: string | null;
+  updated_at: string | null;
+}
+
+function formatWhen(value: string | null): string {
+  if (!value) return "";
+  try {
+    return new Intl.DateTimeFormat("ar", { dateStyle: "short", timeStyle: "short" })
+      .format(new Date(value));
+  } catch {
+    return "";
+  }
+}
+
 function NavigationLink({ href, icon, children, selected = false, onNavigate }:{href:string; icon:ReactNode; children:ReactNode;selected?:boolean;onNavigate?:()=>void}) {
   return <Link className={`side-nav-item ${selected ? "active" : ""}`} href={href} onClick={onNavigate} aria-current={selected ? "page" : undefined}>{icon}<span>{children}</span></Link>;
 }
 
-export default function Sidebar({ mode, onNewChat, activeChat, compact=false, menuOpen=false, onClose, onNavigate, asideRef }: SidebarProps) {
-  const path = usePathname();
-  // محادثات حقيقية من عمل المستخدم — لا قوائم وهمية
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+/** آخر محادثات المستخدم من السجل الخادم — بلا هوية تعرض دعوة الدخول فقط. */
+function ServerHistoryList({ activeChat, onNavigate }: { activeChat?: string; onNavigate?: () => void }) {
+  const router = useRouter();
+  const [items, setItems] = useState<ServerConversation[]>([]);
+  const [hasSession, setHasSession] = useState(true);
+
+  const load = useCallback(async () => {
+    try {
+      const token = getStoredToken();
+      if (!token) {
+        setHasSession(false);
+        setItems([]);
+        return;
+      }
+      const response = await fetch(`${getApiBaseUrl()}/api/v1/conversations`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      if (response.status === 401) {
+        setHasSession(false);
+        setItems([]);
+        return;
+      }
+      if (!response.ok) return;
+      const body = (await response.json()) as { conversations: ServerConversation[] };
+      setItems((body.conversations ?? []).slice(0, 4));
+      setHasSession(true);
+    } catch {
+      // تعذر الشبكة: القائمة تبقى كما هي — لا بيانات مختلقة إطلاقاً
+    }
+  }, []);
 
   useEffect(() => {
-    setConversations(recentConversations());
-  }, [path]);
+    void load();
+    return () => undefined;
+  }, [load, activeChat]);
 
+  if (!hasSession) {
+    return (
+      <div className="history-list">
+        <Link href="/login?next=/conversations" className="history-entry" onClick={onNavigate}>
+          <MessageSquare size={21}/><span><strong>سجّل الدخول لمحادثاتك</strong><small>محادثاتك محفوظة باسم حسابك</small></span>
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="history-list">
+      {items.length === 0 && (
+        <Link href="/conversations" className="history-entry" onClick={onNavigate}>
+          <MessageSquare size={21}/><span><strong>لا محادثات بعد</strong><small>ابدأ أول محادثة</small></span>
+        </Link>
+      )}
+      {items.map((item) => (
+        <button
+          type="button"
+          key={item.conversation_id}
+          className={`history-entry ${activeChat && item.conversation_id === activeChat ? "active" : ""}`}
+          onClick={() => {
+            onNavigate?.();
+            router.push("/conversations");
+          }}
+        >
+          <MessageSquare size={21}/>
+          <span>
+            <strong>{item.title || "محادثة"}</strong>
+            <small>{formatWhen(item.last_message_at ?? item.updated_at)}</small>
+          </span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export default function Sidebar({ mode, onNewChat, activeChat, compact=false, menuOpen=false, onClose, onNavigate, asideRef }: SidebarProps) {
+  const path = usePathname();
   return (
     <aside ref={asideRef} id="bayan-primary-sidebar" tabIndex={-1} className="app-sidebar"
       data-open={menuOpen ? "true" : "false"} role={compact && menuOpen ? "dialog" : undefined}
@@ -51,27 +143,8 @@ export default function Sidebar({ mode, onNewChat, activeChat, compact=false, me
             <NavigationLink onNavigate={onNavigate} href="/settings" icon={<Settings/>} selected={path === "/settings"}>الإعدادات</NavigationLink>
           </nav>
           <div className="sidebar-rule history-rule" />
-          <Link href="/conversations" className="history-title" onClick={onNavigate} aria-label="فتح سجل المحادثات السابقة"><MessageSquare size={24}/> المحادثات السابقة</Link>
-          <div className="history-list">
-            {conversations.length === 0 ? (
-              <p className="history-empty">لا توجد محادثات بعد — ابدأ أول محادثة من الأعلى.</p>
-            ) : (
-              conversations.map((conversation) => (
-                <Link
-                  key={conversation.id}
-                  href={`/chat?c=${encodeURIComponent(conversation.id)}`}
-                  className={`history-entry ${conversation.id === activeChat ? "active" : ""}`}
-                  onClick={onNavigate}
-                >
-                  <MessageSquare size={21}/>
-                  <span>
-                    <strong>{conversation.title}</strong>
-                    <small>{formatRelativeTime(conversation.updatedAt)}</small>
-                  </span>
-                </Link>
-              ))
-            )}
-          </div>
+          <Link href="/conversations" className="history-title" onClick={onNavigate} aria-label="فتح سجل المحادثات السابقة"><Clock3 size={24}/> المحادثات السابقة</Link>
+          <ServerHistoryList activeChat={activeChat} onNavigate={onNavigate} />
         </>
       ) : (
         <nav className="side-navigation admin-navigation">

@@ -65,12 +65,14 @@ class Settings(BaseSettings):
     # يُضبط عبر متغير البيئة SQL_MAX_ROWS في .env
     sql_max_rows: int = 1000
 
-    # ---------- كتالوج وكيل SQL — Issue #7 (Abdulkarim) ----------
+    # ---------- كتالوج وكيل SQL — Issue #7 (Abdulkarim) + إغلاق النفق (ADR-009) ----------
     # مصدر الكتالوج خلف العقد المجمد get_catalog() — التبديل إعداد لا كود:
-    #   static_v1   = القائمة الثابتة المجمدة في app/agents/sql_catalog.py (الافتراضي)
+    #   auto (الافتراضي) = لكل مستأجر كتالوجه الدلالي v2 إن فعّل تهيئته،
+    #                      وإلا المشاهد الثابتة static_v1 — لا تدخل مسؤول نشر
+    #   static_v1   = القائمة الثابتة المجمدة في app/agents/sql_catalog.py حصرًا
     #   semantic_v2 = مشاهد Catalog v2 من فهرس pgvector الذي تولّده التهيئة الذكية
     #                 (make onboarding) — وأي فشل اتصال يرتد آمنًا إلى static_v1
-    catalog_source: str = "static_v1"
+    catalog_source: str = "auto"
     # المستأجر المعتمد الذي يُقرأ منه فهرس الكتالوج الدلالي (مطابق لـ ONBOARDING_TENANT
     # في هدف make onboarding — راجع ADR-006)
     catalog_tenant_id: str = "university-demo"
@@ -78,6 +80,10 @@ class Settings(BaseSettings):
     # ---------- المصادقة الحقيقية (جلسات قابلة للإبطال — bay_sessions) ----------
     # عمر جلسة الدخول بالدقائق (12 ساعة افتراضاً) — راجع app/services/auth/
     session_ttl_minutes: int = 720
+    # ---------- حد معدل الطلبات (توصية الفصل الثامن — ratelimit.py) ----------
+    # نافذة منزلقة لكل مستخدم عبر Redis إن توفر وإلا ذاكرة العملية
+    chat_rate_limit_per_minute: int = 20
+    login_rate_limit_per_minute: int = 10
     # بذر حساب المشرف الافتتاحي وقت البناء (scripts/ensure_admin.py) —
     # يُنشأ فقط إذا كان جدول bay_users فارغاً؛ يُنصح بحذف المتغير بعد أول دخول
     admin_email: str = ""

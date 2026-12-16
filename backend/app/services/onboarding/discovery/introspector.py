@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
+from .categorical import sample_objects_categorical_values
 from .settings import SYSTEM_SCHEMAS, PostgresConnectionSettings
 
 _FK_ACTION_MAP: Dict[str, str] = {
@@ -161,10 +162,14 @@ def read_postgresql_metadata(
     deadline: Optional[float] = None,
     max_objects: int = 1000,
     max_columns_per_object: int = 500,
+    sample_categorical_values: bool = False,
 ) -> List[Dict[str, Any]]:
     """استخراج المخطط الخام الموحد من ``information_schema`` و``pg_catalog``.
 
     يدعم مخططاً واحداً، قائمة مخططات، أو ``("*",)`` لاكتشاف كل المخططات غير النظامية.
+    ``sample_categorical_values`` (فهرس القيم الفئوية): تعزيز أعمدة الكائنات
+    بعيّنة قيم مميزة محدودة — استعلام قراءة واحد لكل عمود مؤهل، وأي فشل
+    فردي يُتخطى بلا تعطيل الاستبطان (راجع discovery/categorical.py).
     """
 
     def execute(query: str, params: tuple[Any, ...] = ()) -> None:
@@ -401,6 +406,9 @@ def read_postgresql_metadata(
                 "indexes": list(indexes.values()),
             }
         )
+
+    if sample_categorical_values:
+        sample_objects_categorical_values(cursor, objects, deadline=deadline)
     return objects
 
 
@@ -410,7 +418,13 @@ class PostgresIntrospector:
     def __init__(self, connect_fn: Optional[Callable[..., Any]] = None):
         self._connect_fn = connect_fn
 
-    def introspect(self, settings: PostgresConnectionSettings) -> List[Dict[str, Any]]:
+    def introspect(
+        self,
+        settings: PostgresConnectionSettings,
+        *,
+        sample_categorical_values: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """استبطان المخطط؛ ``sample_categorical_values`` يفعّل عيّنة القيم الفئوية."""
         if self._connect_fn is None:
             try:
                 import psycopg
@@ -433,6 +447,7 @@ class PostgresIntrospector:
                         deadline=deadline,
                         max_objects=settings.max_objects,
                         max_columns_per_object=settings.max_columns_per_object,
+                        sample_categorical_values=sample_categorical_values,
                     )
             finally:
                 connection.rollback()

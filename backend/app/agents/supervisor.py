@@ -261,7 +261,7 @@ def decide_route(question: str) -> str:
 
 
 def _deterministic_route_plan(question: str) -> tuple[str, list[str]]:
-    """خطة التوجيه القاعدية الحتمية (تدعم المسار الأحادي والهجين)."""
+    """خطة التوجيه القاعدية الحتمية (تدعم المسار الأحادي، التحليلي، والهجين)."""
     if is_general_consultation(question):
         return DIRECT_ROUTE, [DIRECT_ROUTE]
     if _DESTRUCTIVE_KEYWORDS.search(question):
@@ -273,6 +273,9 @@ def _deterministic_route_plan(question: str) -> tuple[str, list[str]]:
         return "sql_agent", ["sql_agent", "reporter_agent"]
     if route == "rag_agent":
         return "rag_agent", ["rag_agent", "reporter_agent"]
+    if route in ("analyst_agent", "reporter_agent"):
+        # السلسلة التحليلية المعتمدة في الوثيقة (UC-03): استخراج البيانات ثم التحليل ثم الصياغة
+        return "sql_agent", ["sql_agent", "analyst_agent", "reporter_agent"]
     return route, [route]
 
 
@@ -305,6 +308,8 @@ def _llm_route_plan(question: str, history: list | None = None) -> tuple[str, li
     )
     if is_hybrid:
         return "rag_agent", ["rag_agent", "sql_agent", "reporter_agent"], decision.reason
+    if primary in ("analyst_agent", "reporter_agent"):
+        return "sql_agent", ["sql_agent", "analyst_agent", "reporter_agent"], decision.reason
     if primary in ("sql_agent", "rag_agent"):
         return primary, [primary, "reporter_agent"], decision.reason
     return primary, [primary], decision.reason

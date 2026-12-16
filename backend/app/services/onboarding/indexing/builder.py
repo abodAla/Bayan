@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import re
+from dataclasses import replace
 from typing import Any, Iterable, Mapping
 
+from app.services.onboarding.discovery.categorical import (
+    CATEGORICAL_INDEXED_VALUES,
+    CATEGORICAL_SEARCHABLE_VALUES,
+)
 from app.services.onboarding.discovery.models import (
     DeclaredRelationshipMetadata,
     DescribedObject,
@@ -120,19 +125,39 @@ class SemanticEntryBuilder:
         if not source_id.strip():
             raise ValueError("source_id إلزامي لبناء السجلات الدلالية.")
 
+        from app.services.auth.security.index_privacy import prepare_object
+        from app.services.auth.security.masking import redact_text
+
         semantics_map = approved_semantics or {}
         entries: list[SemanticEntry] = []
         concept_buckets: dict[str, dict[str, Any]] = {}
 
+        prepared = {}
+        blocked = set()
         for obj in sorted(report.objects, key=lambda o: o.schema_qualified_name):
-            override = semantics_map.get(obj.schema_qualified_name, {})
-            classification = str(
-                override.get("classification")
-                or _infer_default_classification(obj, self.default_classification)
-            ).lower()
-            if classification == "blacklist":
-                continue
+            key = obj.schema_qualified_name
+            override = semantics_map.get(key, {})
+            level = override.get("classification", _infer_default_classification(
+                obj, self.default_classification,
+            ))
+            clean = prepare_object(obj, level, override)
+            if clean is None:
+                blocked.add(key)
+            else:
+                prepared[key] = (*clean, level.lower())
 
+        # Do not publish aliases or relationships naming an excluded relation.
+        while True:
+            more = {
+                name for name, (obj, _, _) in prepared.items()
+                if name not in blocked and not blocked.isdisjoint(obj.dependencies)
+            }
+            if not more:
+                break
+            blocked.update(more)
+        for key, (obj, override, classification) in prepared.items():
+            if key in blocked:
+                continue
             entry_type = "view" if obj.object_type == "view" else "table"
             obj_entry = self._build_object_entry(
                 obj,
@@ -168,6 +193,12 @@ class SemanticEntryBuilder:
                     bucket["descriptions"].append(obj_entry.label_ar)
 
         for rel in sorted(report.relationships, key=lambda r: r.signature):
+            if rel.source_table in blocked or rel.target_table in blocked:
+                continue
+            rel = replace(
+                rel, business_label_ar=redact_text(rel.business_label_ar),
+                rationale_ar=redact_text(rel.rationale_ar),
+            )
             entries.append(
                 self._build_relationship_entry(
                     rel=rel,
@@ -234,14 +265,25 @@ class SemanticEntryBuilder:
                 "description_source": col.description_source,
                 "primary_key": col.primary_key,
                 "foreign_key": col.foreign_key,
+                "categorical_values": list(col.categorical_values[:CATEGORICAL_INDEXED_VALUES]),
             }
             for col in obj.columns
         ]
         col_names_text = " ".join(f"{c['name']} {c['label_ar']}" for c in columns_meta)
+        # القيم الفئوية داخل نص المشهد القابل للبحث: «طلاب تعز» يطابق عمود
+        # المدينة بقيمه الفعلية — أول 10 قيم لكل عمود حتى يبقى النص مضغوطاً.
+        categorical_chunks = [
+            " ".join(c["categorical_values"][:10])
+            for c in columns_meta
+            if c["categorical_values"]
+        ]
+        categorical_text = (
+            " | قيم الأعمدة: " + " ".join(categorical_chunks) if categorical_chunks else ""
+        )
         searchable_text = (
             f"{'مشهد' if entry_type == 'view' else 'جدول'}: {obj.schema_qualified_name} "
             f"| {label_ar} | {description_ar} | المفاهيم: {' '.join(concepts)} | "
-            f"الأعمدة: {col_names_text}"
+            f"الأعمدة: {col_names_text}{categorical_text}"
         ).strip()
         metadata_payload: dict[str, Any] = {
             "schema": obj.schema,
@@ -311,10 +353,16 @@ class SemanticEntryBuilder:
             technical_name=col.name,
             label_ar=col.label_ar,
         )
+        categorical_values = tuple(getattr(col, "categorical_values", ()) or ())[
+            :CATEGORICAL_INDEXED_VALUES
+        ]
         searchable_text = (
             f"عمود: {obj.schema_qualified_name}.{col.name} | {col.label_ar} | "
             f"{col.description_ar} | النوع: {col.data_type}"
         ).strip()
+        if categorical_values:
+            values_text = "، ".join(categorical_values[:CATEGORICAL_SEARCHABLE_VALUES])
+            searchable_text = f"{searchable_text} | قيم معروفة: {values_text}"
         metadata_payload: dict[str, Any] = {
             "schema": obj.schema,
             "parent_object": obj.schema_qualified_name,
@@ -327,6 +375,8 @@ class SemanticEntryBuilder:
             "foreign_key": col.foreign_key,
             "nullable": col.nullable,
         }
+        if categorical_values:
+            metadata_payload["categorical_values"] = list(categorical_values)
         validate_safe_semantic_payload(
             searchable_text=searchable_text,
             metadata_payload=metadata_payload,

@@ -30,6 +30,10 @@ class Principal:
     membership_id: str
     session_id: str
     display_name: str = ""
+    # فتحة الأدوار المؤسسية (ADR-009): مشاهد الكتالوج المسموحة لهذا العضو
+    # حصراً — القيمة الفارغة تعني كل المشاهد (سلوك ما قبل نظام الأدوار)،
+    # والتفسير الكامل في app/services/auth/roles.py:resolve_allowed_views.
+    allowed_views: tuple[str, ...] = ()
 
     @property
     def audit_actor(self) -> str:

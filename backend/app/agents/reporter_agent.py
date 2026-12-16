@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.core.logging import logger
 from app.llm.provider import get_llm
 from app.services.agent_instructions.service import effective_instructions
+from app.services.auth.security.masking import redact_text
 
 REPORTER_AGENT_NAME = "reporter_agent"
 
@@ -122,7 +123,7 @@ def _llm_synthesis(state: AgentState, fallback_answer: str) -> str:
             + "\n"
         )
     llm = get_llm(REPORTER_AGENT_NAME)
-    response = llm.invoke(prompt)
+    response = llm.invoke(redact_text(prompt))
     text = str(response.content if hasattr(response, "content") else response).strip()
     return text or fallback_answer
 
@@ -145,7 +146,7 @@ def reporter_agent_node(state: AgentState) -> dict:
             final_answer = fallback_answer
 
     return {
-        "answer": final_answer,
+        "answer": redact_text(final_answer),
         "agent_trace": [
             {
                 "agent": REPORTER_AGENT_NAME,

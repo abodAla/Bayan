@@ -15,7 +15,14 @@ import pytest
 
 from app.agents.state import AgentState
 from app.core.events import FinalPayload, sse_event
-from app.schemas.chat import ChatResponse, CitationItem
+from app.schemas.chat import (
+    AnalysisPayload,
+    ChartPayload,
+    ChatResponse,
+    CitationItem,
+    OutlierItem,
+    ReportArtifact,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,21 +102,95 @@ def test_final_payload_and_chat_response_serialize_citations():
     assert resp.citations[0].doc_id == "03_exams_grades"
 
 
-def test_agent_state_exposes_sprint2_frozen_keys():
-    """AgentState يحتوي على كل الحقول الدستورية اللازمة للعمل المتوازي في Sprint 2."""
+def test_agent_state_exposes_sprint2_and_sprint3_frozen_keys():
+    """AgentState يحتوي كل الحقول الدستورية للعمل المتوازي في Sprint 2 وSprint 3."""
     hints = get_type_hints(AgentState, include_extras=True)
     required_keys = {
         "question",
         "conversation_id",
         "tenant_id",
+        "allowed_views",
         "route",
         "route_plan",
         "citations",
         "policy_context",
+        "analysis",
+        "chart",
+        "report",
         "rag_context",
         "agent_trace",
     }
     assert required_keys.issubset(hints.keys())
+
+
+def test_sprint3_analysis_and_chart_contracts_match_frontend_typescript():
+    """عقود Sprint 3 المجمدة متطابقة حرفياً بين بايثون وTypeScript."""
+    ts_file = REPO_ROOT / "frontend" / "src" / "types" / "index.ts"
+    content = ts_file.read_text(encoding="utf-8")
+
+    for iface_name, model_cls in (
+        ("OutlierItem", OutlierItem),
+        ("AnalysisPayload", AnalysisPayload),
+        ("ChartPayload", ChartPayload),
+        ("ReportArtifact", ReportArtifact),
+    ):
+        match = re.search(rf"export interface {iface_name}\s*\{{([^}}]+)\}}", content)
+        assert match, f"واجهة {iface_name} مفقودة في frontend/src/types/index.ts"
+        ts_fields = set(re.findall(r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\??\s*:", match.group(1), re.M))
+        py_fields = set(model_cls.model_fields.keys())
+        assert ts_fields == py_fields, (
+            f"عدم تطابق حقول {iface_name}: TS={ts_fields} vs PY={py_fields}"
+        )
+
+
+def test_sprint3_final_payload_and_chat_response_serialize_analysis_and_chart():
+    """الحدث الختامي واستجابة المحادثة يدعمان analysis وchart اختيارياً وبالتوافق الخلفي."""
+    analysis = AnalysisPayload(
+        summary="يتركز العدد الأكبر في علوم الحاسوب مع قيمة شاذة في الرسوم.",
+        metrics={"mean_outstanding": 1250.5, "max_outstanding": 9800.0},
+        outliers=[
+            OutlierItem(
+                row_label="YU2023001",
+                column="outstanding",
+                value=9800.0,
+                score=3.4,
+                reason="يتجاوز الحد الأعلى للمدى الربيعي (IQR)",
+            )
+        ],
+        trend="تصاعدي",
+    )
+    chart = ChartPayload(
+        chart_type="bar",
+        title="توزيع المتأخرات حسب البرنامج",
+        x_label="البرنامج الأكاديمي",
+        y_label="إجمالي المتأخرات",
+        labels=["علوم الحاسوب", "المحاسبة"],
+        values=[45000.0, 21000.0],
+        series_name="المتأخرات",
+    )
+    frame = sse_event(
+        "final",
+        FinalPayload(
+            conversation_id="c-s3-1",
+            answer="تقرير تحليلي جاهز.",
+            route="sql_agent",
+            agents=["supervisor", "sql_agent", "analyst_agent", "reporter_agent"],
+            analysis=analysis,
+            chart=chart,
+        ),
+    )
+    assert '"chart_type": "bar"' in frame
+    assert '"outliers": [' in frame
+
+    resp = ChatResponse(
+        conversation_id="c-s3-1",
+        question="حلل توزيع المتأخرات حسب البرنامج",
+        answer="تقرير تحليلي جاهز.",
+        analysis=analysis,
+        chart=chart,
+    )
+    assert resp.chart is not None and resp.chart.chart_type == "bar"
+    assert resp.analysis is not None and len(resp.analysis.outliers) == 1
 
 
 def test_cloud_deploy_readiness(monkeypatch, pg_dsn, pg_repository):

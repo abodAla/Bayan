@@ -113,7 +113,8 @@ export function AppShell({
         <Sidebar
           mode={mode} asideRef={sidebarRef} compact={compact} menuOpen={menuOpen}
           onClose={closeMenu} onNavigate={closeMenu}
-          onNewChat={() => { closeMenu(); onNewChat?.(); }} activeChat={activeChat}
+          onNewChat={() => { closeMenu(); onNewChat?.(); }}
+          activeChat={activeChat}
         />
       )}
       <main ref={workspaceRef} className={`workspace ${workspaceClassName}`} id="bayan-main-content" tabIndex={-1}>

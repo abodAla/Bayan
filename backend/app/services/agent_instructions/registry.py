@@ -43,6 +43,12 @@ DEFAULT_RAG_INSTRUCTIONS = (
     "التفصيل، وابدأ بالجواب المباشر ثم الشرط أو النسبة."
 )
 
+DEFAULT_ANALYST_INSTRUCTIONS = (
+    "استخرج المؤشرات الإحصائية والاتجاهات بدقة من النتائج المتاحة فقط دون استحداث أرقام، "
+    "ونبّه المستخدم بوضوح عند رصد قيم شاذة (Outliers)، واختر نوع الرسم البياني الأنسب "
+    "(شريطي للفئات، خطي للسلاسل الزمنية، دائري للنسب)."
+)
+
 DEFAULT_REPORTER_INSTRUCTIONS = (
     "ابدأ الإجابة بالجواب المباشر ثم التفصيل بلغة عربية رسمية موجزة. "
     "اذكر عدد النتائج والمصادر عند وجودها، ولا تكرر محتوى الجدول نصاً — "
@@ -70,6 +76,13 @@ AGENT_INSTRUCTIONS_REGISTRY: dict[str, AgentDefinition] = {
         description="يجيب الموثق من اللوائح والسياسات مع الاستشهاد بالمصدر",
         default_instructions=DEFAULT_RAG_INSTRUCTIONS,
         applies_to="رسالة النظام في برومبت الإجابة الموثقة",
+    ),
+    "analyst_agent": AgentDefinition(
+        key="analyst_agent",
+        name="وكيل المحلل",
+        description="يستخرج المؤشرات الإحصائية والاتجاهات والقيم الشاذة ويحدد مواصفة الرسم البياني",
+        default_instructions=DEFAULT_ANALYST_INSTRUCTIONS,
+        applies_to="برومبت القراءة التحليلية واكتشاف الأنماط",
     ),
     "reporter_agent": AgentDefinition(
         key="reporter_agent",

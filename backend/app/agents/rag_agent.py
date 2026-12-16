@@ -29,6 +29,8 @@ from app.llm.prompts.rag_answering import (
 from app.llm.provider import get_llm
 from app.schemas.chat import CitationItem
 from app.services.agent_instructions.service import effective_instructions
+from app.services.auth.security.agent_access import check_document_access
+from app.services.auth.security.masking import redact_text
 from app.services.ingestion.exceptions import (
     TenantIsolationError,
     TenantScopeError,
@@ -156,10 +158,10 @@ def _hit_to_citation(hit: SearchHit) -> dict[str, Any] | None:
     clamped_score = round(min(1.0, max(0.0, float(hit.score))), 4)
     item = CitationItem(
         doc_id=doc_id,
-        doc_title=doc_title,
-        section=section,
+        doc_title=redact_text(doc_title),
+        section=redact_text(section) if section else None,
         page=page,
-        excerpt=excerpt,
+        excerpt=redact_text(excerpt),
         score=clamped_score,
     )
     return item.model_dump()
@@ -251,7 +253,7 @@ def rag_agent_node(
 ) -> dict[str, Any]:
     """عقدة وكيل الاسترجاع الموثق — تبحث في اللوائح وتجيب بالمصدر أو تمتنع."""
     started = time.perf_counter()
-    question = str(state.get("question") or "").strip()
+    question = redact_text(str(state.get("question") or "")).strip()
     if not question:
         return _refusal_result(
             started,
@@ -280,6 +282,7 @@ def rag_agent_node(
     threshold = resolve_score_threshold(score_threshold)
 
     try:
+        check_document_access(scope.tenant_id)
         qualified_hits, retrieval_status = _retrieve_policy_hits(
             scope,
             normalized_question,
@@ -311,6 +314,11 @@ def rag_agent_node(
 
     citations: list[dict[str, Any]] = []
     for hit in qualified_hits:
+        if hit.payload.get("tenant_id") != scope.tenant_id or any(
+            hit.payload[key] not in scope.allowed_security_levels
+            for key in ("security_level", "classification") if key in hit.payload
+        ):
+            continue
         citation = _hit_to_citation(hit)
         if citation is not None:
             citations.append(citation)
@@ -329,7 +337,10 @@ def rag_agent_node(
             custom_instructions = effective_instructions(RAG_AGENT_NAME)
         except Exception:  # noqa: BLE001 — التوجيه الافتراضي يكفي عند أي خلل
             custom_instructions = ""
-        messages = build_rag_messages(question, citations, custom_instructions=custom_instructions)
+        check_document_access(scope.tenant_id)
+        messages = build_rag_messages(
+            question, citations, custom_instructions=redact_text(custom_instructions),
+        )
         llm = get_llm("rag")
         response = llm.invoke(messages)
         answer_text = str(
@@ -354,7 +365,7 @@ def rag_agent_node(
         "rag_context": rag_context,
         "citations": citations,
         "policy_context": policy_context,
-        "answer": answer_text,
+        "answer": redact_text(answer_text),
         "agent_trace": [
             {
                 "agent": RAG_AGENT_NAME,

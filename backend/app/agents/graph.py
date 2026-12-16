@@ -1,12 +1,12 @@
-"""بناء مخطط LangGraph — سلسلة وكلاء بيان الكاملة (Sprint 2).
+"""بناء مخطط LangGraph — سلسلة وكلاء بيان الكاملة (Sprint 3).
 
 الهيكل:
     START → supervisor → (توجيه شرطي)
                           ├── refusal       → END
                           ├── supervisor    → END (إجابة مباشرة عن استشارة عامة)
-                          ├── sql_agent     ──► reporter_agent (أو END)
+                          ├── sql_agent     ──► analyst_agent (تحليلي) أو reporter_agent (أو END)
                           ├── rag_agent     ──► sql_agent (هجين) أو reporter_agent (أو END)
-                          ├── analyst_agent → END (Sprint 3)
+                          ├── analyst_agent ──► reporter_agent (أو END)
                           └── reporter_agent→ END
 """
 
@@ -41,6 +41,16 @@ def route_after_rag(state: AgentState) -> str:
 
 def route_after_sql(state: AgentState) -> str:
     """تحديد الخطوة التالية بعد وكيل SQL وفق route_plan."""
+    plan = state.get("route_plan") or []
+    if "analyst_agent" in plan and not state.get("error"):
+        return "analyst_agent"
+    if "reporter_agent" in plan:
+        return "reporter_agent"
+    return END
+
+
+def route_after_analyst(state: AgentState) -> str:
+    """تحديد الخطوة التالية بعد وكيل المحلل وفق route_plan."""
     plan = state.get("route_plan") or []
     if "reporter_agent" in plan:
         return "reporter_agent"
@@ -88,13 +98,22 @@ def build_graph():
         "sql_agent",
         route_after_sql,
         {
+            "analyst_agent": "analyst_agent",
+            "reporter_agent": "reporter_agent",
+            END: END,
+        },
+    )
+
+    graph.add_conditional_edges(
+        "analyst_agent",
+        route_after_analyst,
+        {
             "reporter_agent": "reporter_agent",
             END: END,
         },
     )
 
     graph.add_edge("refusal", END)
-    graph.add_edge("analyst_agent", END)
     graph.add_edge("reporter_agent", END)
 
     return graph.compile()

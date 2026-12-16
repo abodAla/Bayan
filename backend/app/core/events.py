@@ -27,7 +27,13 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from app.schemas.chat import CitationItem, TablePayload
+from app.schemas.chat import (
+    AnalysisPayload,
+    ChartPayload,
+    CitationItem,
+    ReportArtifact,
+    TablePayload,
+)
 
 # ---------------------------------------------------------------------------
 # حمولات الأحداث (Payloads) — كل نوع حدث له نموذج Pydantic موثّق
@@ -70,6 +76,18 @@ class FinalPayload(BaseModel):
     citations: list[CitationItem] = Field(
         default_factory=list,
         description="المصادر المرجعية الموثّقة إن وُجدت (مسار RAG) — اختياري",
+    )
+    analysis: AnalysisPayload | None = Field(
+        default=None,
+        description="مخرجات وكيل المحلل الإحصائية والقيم الشاذة (Sprint 3 — اختياري)",
+    )
+    chart: ChartPayload | None = Field(
+        default=None,
+        description="مواصفة الرسم البياني المشتقة من النتائج (Sprint 3 — اختياري)",
+    )
+    report: ReportArtifact | None = Field(
+        default=None,
+        description="ملف التقرير الرسمي الجاهز للتنزيل بصيغة Word أو غيرها (Sprint 3 — اختياري)",
     )
 
 

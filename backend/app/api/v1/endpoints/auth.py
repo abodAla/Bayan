@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.services.auth import AuthenticationError, AuthService, create_auth_service
+from app.services.ratelimit import RateLimitExceeded, get_rate_limiter
 
 router = APIRouter(prefix="/auth", tags=["المصادقة"])
 
@@ -66,8 +67,34 @@ def _principal_payload(principal) -> dict:
     }
 
 
+def _client_ip(request: Request) -> str:
+    """عنوان العميل لحد معدل الدخول — خلفية البروكسي عند وجودها."""
+    forwarded = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if forwarded:
+        return forwarded
+    return request.client.host if request.client else "unknown"
+
+
 @router.post("/login")
 def login(payload: LoginRequest, request: Request) -> dict:
+    # حد معدل الدخول (توصية الفصل الثامن): مفتاح (IP + بريد) — نافذة دقيقة
+    from app.core.config import get_settings
+
+    try:
+        get_rate_limiter().check(
+            f"login:{_client_ip(request)}:{payload.email.lower()}",
+            limit=get_settings().login_rate_limit_per_minute,
+            window_secs=60,
+        )
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=429,
+            detail={
+                "code": "rate_limited",
+                "message": f"محاولات كثيرة — أعد المحاولة بعد {exc.retry_after} ثانية.",
+            },
+            headers={"Retry-After": str(exc.retry_after)},
+        ) from exc
     try:
         result = _get_auth_service(request).login(
             email=payload.email, password=payload.password

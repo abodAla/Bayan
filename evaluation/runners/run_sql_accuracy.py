@@ -213,6 +213,10 @@ def main() -> int:
         help="عينة طبقية سريعة (round-robin على الفئات) — نمط «عينة 30 لكل PR»",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="تفاصيل كل سؤال خلال التشغيل")
+    parser.add_argument(
+        "--pause", type=float, default=0.0,
+        help="تمهيل بالثواني بين الأسئلة — يمنع حصة مزوّد الذكاء (429) في القياس الحقيقي",
+    )
     args = parser.parse_args()
 
     # 1) استيراد المخطط — بعد ضبط المسار والمزوّد أعلاه
@@ -265,6 +269,8 @@ def main() -> int:
     try:
         with conn.cursor() as cur:
             for q in sample:
+                if args.pause > 0 and results:
+                    time.sleep(args.pause)
                 t0 = time.perf_counter()
                 try:
                     state = bayan_graph.invoke({"question": q["question"]})

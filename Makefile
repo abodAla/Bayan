@@ -5,7 +5,7 @@
 # القاعدة التجريبية الموحدة للجامعة (الموصى بها لكل الفريق): make dev-db
 
 .DEFAULT_GOAL := help
-.PHONY: help setup infra dev-db llm up down ps logs backend-dev frontend-dev test lint fmt onboarding index-docs
+.PHONY: help setup infra dev-db llm up down ps logs backend-dev frontend-dev test lint fmt onboarding index-docs admin
 
 # مفسّر Python الذي يُتوقع وجود psycopg لديه:
 # بيئة backend الافتراضية أولاً، ثم بيئة جذر المستودع، ثم python3 النظام
@@ -36,8 +36,9 @@ dev-db: ## تجهيز القاعدة التجريبية الموحدة للجا�
         docker compose exec -T university-db psql -X -v ON_ERROR_STOP=1 -U odoo -d university < database/university_demo/01_schema.sql
         @echo "🌱 تعبئة البيانات الاصطناعية العربية (02_seed.py)..."
         $(PY_RUN) database/university_demo/02_seed.py --dsn postgresql://odoo:odoo@localhost:5433/university
-        @echo "👀 إنشاء المشاهد ودور القراءة فقط (03_views_and_reader.sql)..."
+        @echo "👀 إنشاء المشاهد ودور القراءة فقط (03_views_and_reader.sql + 04_views.sql)..."
         docker compose exec -T university-db psql -X -v ON_ERROR_STOP=1 -U odoo -d university < database/university_demo/03_views_and_reader.sql
+        docker compose exec -T university-db psql -X -v ON_ERROR_STOP=1 -U odoo -d university < database/university_demo/04_views.sql
         @echo "🔍 التحقق الشامل (verify.sh)..."
         bash database/university_demo/verify.sh
         @echo ""
@@ -86,3 +87,12 @@ onboarding: ## تشغيل سلسلة التهيئة الدلالية الحتم�
 
 index-docs: ## فهرسة اللوائح التجريبية الخمس للمستأجر university-demo في pgvector
         PYTHONPATH=backend $(if $(wildcard backend/.venv/Scripts/python.exe),backend/.venv/Scripts/python.exe,$(PY_RUN)) -m app.services.ingestion.seed_demo
+
+# =============================================================================
+# زرع المشرف الافتتاحي (أعلام الإنتاج — ADR-009):
+#   ينشئ أول حساب مدير فقط إن كان جدول bay_users فارغاً تماماً (بلا أي مساس
+#   بحسابات قائمة). يتطلب ضبط ADMIN_EMAIL وADMIN_INITIAL_PASSWORD في backend/.env
+#   — احذف كلمة المرور من المتغيرات بعد أول دخول ناجح وغيّرها من الواجهة.
+# =============================================================================
+admin: ## زرع حساب المشرف الافتتاحي (فقط إن لم يوجد مستخدمون)
+        cd backend && $(PY_RUN) scripts/ensure_admin.py

@@ -1,0 +1,44 @@
+name: Institution UI
+on:
+  pull_request:
+    paths:
+      - 'frontend/**'
+      - 'backend/app/services/auth/**'
+      - 'backend/app/services/audit/**'
+      - 'backend/app/api/v1/endpoints/users.py'
+      - 'backend/app/api/v1/endpoints/audit.py'
+      - 'tools/institution-ui/**'
+      - 'compose.institution-test.yml'
+      - '.github/workflows/institution-ui.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Start isolated Next.js, FastAPI and PostgreSQL
+        run: docker compose -f compose.institution-test.yml up -d --build --wait
+      - name: Exercise the employee and audit screens in Chrome
+        env:
+          BAYAN_UI_SCREENSHOTS: ${{ runner.temp }}/bayan-ui-screens
+        run: |
+          python -m pip install playwright
+          python tools/institution-ui/smoke.py
+      - name: Save screenshots of the disposable test data
+        uses: actions/upload-artifact@v4
+        with:
+          name: institution-ui-screens
+          path: ${{ runner.temp }}/bayan-ui-screens
+          retention-days: 7
+      - name: Inspect service state
+        if: failure()
+        run: docker compose -f compose.institution-test.yml ps -a
+      - name: Stop the disposable test stack
+        if: always()
+        run: docker compose -f compose.institution-test.yml down -v

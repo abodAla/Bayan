@@ -123,6 +123,9 @@ class DescribedColumn:
     description_source: Literal["database_comment", "deterministic_template"]
     fingerprint: str
     structural_fingerprint: str = ""
+    # فهرس القيم الفئوية (توصية الفصل السادس): عيّنة قيم مميزة محدودة
+    # للعمود — فارغة حين لا يكون العمود فئوياً أو تعذّرت العيّنة.
+    categorical_values: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

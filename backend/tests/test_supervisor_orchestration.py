@@ -46,6 +46,13 @@ def test_supervisor_builds_hybrid_plan_for_policy_plus_data_question():
     assert plan == ["rag_agent", "sql_agent", "reporter_agent"]
 
 
+def test_supervisor_builds_analytical_chain_for_uc03_questions():
+    """سؤال تحليلي أو تقريري ينتج السلسلة المعتمدة في UC-03: SQL -> Analyst -> Reporter."""
+    route, plan, _ = build_route_plan("قارن أعداد الطلاب بين البرامج وحلل الاتجاه")
+    assert route == "sql_agent"
+    assert plan == ["sql_agent", "analyst_agent", "reporter_agent"]
+
+
 def test_supervisor_llm_structured_routing_and_safe_fallback(monkeypatch):
     """التوجيه الذكي عبر LLM يعمل في الوضع الحقيقي ويرتد بأمان عند التعطل."""
     fake_settings = SimpleNamespace(llm_provider="ollama")
@@ -84,7 +91,7 @@ def test_supervisor_llm_structured_routing_and_safe_fallback(monkeypatch):
     assert plan3 == [REFUSAL_ROUTE]
 
 
-def test_golden_hybrid_flow_passes_policy_context_and_streams_both_outputs(monkeypatch):
+def test_golden_hybrid_flow_passes_policy_context_and_streams_both_outputs(monkeypatch, client):
     """المسار الهجين الذهبي: RAG -> SQL -> Reporter يبث citations وtable معاً في SSE."""
     captured_sql_inputs: list[dict] = []
 
@@ -176,7 +183,7 @@ def test_golden_hybrid_flow_passes_policy_context_and_streams_both_outputs(monke
 
     monkeypatch.setattr("app.api.v1.endpoints.stream.bayan_graph", compiled)
 
-    client = TestClient(app)
+    # client: عميل conftest المصادق مسبقاً — المحادثة محمية (ADR-009)
     with client.stream(
         "POST",
         "/api/v1/chat/stream",

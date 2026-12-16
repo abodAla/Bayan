@@ -17,9 +17,9 @@ interface SessionDetailsDrawerProps {
 
 const COMPONENTS: { key: string; label: string }[] = [
   { key: "database", label: "قاعدة البيانات" },
+  { key: "university_database", label: "قاعدة الجامعة" },
   { key: "redis", label: "Redis" },
-  { key: "qdrant", label: "Qdrant" },
-  { key: "ollama", label: "Ollama" },
+  { key: "pgvector", label: "pgvector" },
 ];
 
 const STATE_LABELS: Record<string, string> = {
@@ -50,7 +50,7 @@ export function SessionDetailsDrawer({
       const data = await getHealth(controller.signal);
       setComponents(data.components || {});
     } catch {
-      setComponents({ database: "down", redis: "down", qdrant: "down", ollama: "down" });
+      setComponents({ database: "down", university_database: "down", redis: "down", pgvector: "down" });
     } finally {
       clearTimeout(timeout);
       setChecking(false);

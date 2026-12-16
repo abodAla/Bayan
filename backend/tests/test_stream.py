@@ -116,8 +116,22 @@ def _stream_question(client, question: str) -> dict:
     not _database_available(),
     reason="قاعدة الجامعة التجريبية غير متاحة — شغّل make dev-db",
 )
-def test_stream_final_carries_table_with_live_db(client):
+def test_stream_final_carries_table_with_live_db(client, monkeypatch):
     """مع القاعدة الحية: الحدث الختامي يحمل جدول النتائج (عقد تحديث ADR-003)."""
+    # The shared legacy fixture is a technical bootstrap admin, not an
+    # institutional data consumer. Grant an explicit viewer scope for this
+    # positive SQL-table test without weakening the default role policy.
+    from app.core.config import get_settings
+    from app.main import app
+
+    service = app.state.auth_service
+    token = client.headers["Authorization"].removeprefix("Bearer ")
+    principal = service.validate_token(token)
+    # Explicitly bind the test database to the authenticated fixture tenant.
+    monkeypatch.setattr(get_settings(), "catalog_tenant_id", principal.tenant_id)
+    service._repository._memberships[principal.user_id].update(
+        roles=["viewer"], allowed_views=["v_program_stats"],
+    )
     final = _stream_question(client, "كم عدد الطلاب في كل برنامج؟")
     table = final["table"]
     assert table is not None

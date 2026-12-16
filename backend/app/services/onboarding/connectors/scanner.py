@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional
 from urllib.parse import quote
 
+from app.services.onboarding.discovery.categorical import CATEGORICAL_INDEXED_VALUES
 from app.services.onboarding.discovery.descriptions import DeterministicArabicDescriber
 from app.services.onboarding.discovery.fingerprints import (
     catalog_fingerprint as pr1_catalog_fingerprint,
@@ -282,6 +283,15 @@ def _describe_catalog_items(
         described_col_map = {c.name: c for c in described.columns}
         for col_meta in col_metas:
             dcol = described_col_map.get(col_meta.name)
+            raw_col = next(
+                (c for c in raw_cols if str(c.get("name") or "") == col_meta.name),
+                {},
+            )
+            categorical_values = [
+                str(value)
+                for value in (raw_col.get("categorical_values") or [])
+                if str(value).strip()
+            ][:CATEGORICAL_INDEXED_VALUES]
             enriched_cols.append(
                 {
                     "object_ref": col_meta.object_ref,
@@ -305,6 +315,7 @@ def _describe_catalog_items(
                     "description_source": dcol.description_source
                     if dcol
                     else "deterministic_template",
+                    "categorical_values": categorical_values,
                 }
             )
 
@@ -383,7 +394,10 @@ def _scan_postgresql_via_pr1(
     )
     introspector = PostgresIntrospector(connect_fn=connect_fn)
     try:
-        discovered = introspector.introspect(pg_settings)
+        discovered = introspector.introspect(
+            pg_settings,
+            sample_categorical_values=True,
+        )
     except Exception as exc:
         msg = _sanitize_text(str(exc))
         code = "postgresql_connection_error"
@@ -828,6 +842,11 @@ def build_discovery_report_from_catalog(
                     description_source=desc_src,
                     fingerprint=str(col.get("fingerprint") or ""),
                     structural_fingerprint=str(col.get("structural_fingerprint") or ""),
+                    categorical_values=tuple(
+                        str(value)
+                        for value in (col.get("categorical_values") or [])
+                        if str(value).strip()
+                    )[:CATEGORICAL_INDEXED_VALUES],
                 )
             )
 

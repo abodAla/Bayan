@@ -55,7 +55,7 @@ def documents_api(monkeypatch, tmp_path, pg_dsn, pg_repository):
         ("a", TENANT_A),
         ("b", TENANT_B),
         ("reader", TENANT_A),
-        ("alias", f" {TENANT_A}"),
+        ("alias", TENANT_A),
     ]:
         user = auth_repository.create_user(
             email=f"{name}@example.test",
@@ -68,6 +68,9 @@ def documents_api(monkeypatch, tmp_path, pg_dsn, pg_repository):
             tenant_id=tenant,
             ttl_minutes=30,
         )
+        if name == "alias":
+            # Simulate a malformed persisted session without relaxing issuance.
+            auth_repository._sessions[session["token"]]["tenant_id"] = f" {tenant}"
         headers[name] = {"Authorization": f"Bearer {session['token']}"}
 
     with TestClient(app) as client:
@@ -164,7 +167,10 @@ def test_upload_list_and_delete_isolate_same_file_uploaded_by_two_tenants(
     conflict = {**headers["a"], "X-Bayan-Tenant-ID": TENANT_B}
     assert client.get(BASE, headers=conflict).status_code == 403
     assert _upload(client, conflict).status_code == 403
-    assert client.get(BASE, headers=headers["alias"]).status_code == 403
+    # Reject the malformed session at authentication, before document access.
+    alias = client.get(BASE, headers=headers["alias"])
+    assert alias.status_code == 401
+    assert alias.json()["detail"]["code"] == "identity_required"
 
     index = make_pipeline(pg_dsn, _repository()).index
     scope_a, scope_b = TenantScope.trusted_all(TENANT_A), TenantScope.trusted_all(TENANT_B)

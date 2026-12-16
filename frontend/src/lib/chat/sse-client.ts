@@ -11,7 +11,7 @@ import type {
   FinalPayload,
   ErrorPayload,
 } from "@/types";
-import { getStoredToken } from "@/lib/auth";
+import { getStoredToken } from "@/lib/auth-token";
 
 /**
  * استخراج عنوان الـ API الأساسي من متغيرات البيئة مع قيمة افتراضية آمنة
@@ -196,15 +196,24 @@ export async function streamChat(
   const baseUrl = options?.baseUrl || getApiBaseUrl();
   const endpoint = `${baseUrl}/api/v1/chat/stream`;
 
+  // المحادثة محمية (ADR-009): التوكن إلزامي — بلا جلسة يرفض الخادم بـ 401
+  const token = getStoredToken();
+  if (!token) {
+    callbacks.onError?.({
+      code: "identity_required",
+      message: "انتهت الجلسة أو لم تسجل الدخول — سجّل الدخول لبدء المحادثة.",
+    });
+    return;
+  }
+
   try {
-    // التوكن اختياري: الدردشة عامة، لكن رفعه يضمن هوية المؤسسة الصحيحة
-    const token = getStoredToken();
+    // المحادثة محمية (ADR-009): التوكن إلزامي — بلا جلسة يرفض الخادم بـ 401
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         question: trimmed,
@@ -215,6 +224,20 @@ export async function streamChat(
     });
 
     if (!response.ok) {
+      if (response.status === 401) {
+        callbacks.onError?.({
+          code: "identity_required",
+          message: "انتهت الجلسة — سجّل الدخول من جديد لبدء محادثة.",
+        });
+        return;
+      }
+      if (response.status === 429) {
+        callbacks.onError?.({
+          code: "rate_limited",
+          message: "كثيرة جداً — أمهِل لحظة ثم أعد المحاولة.",
+        });
+        return;
+      }
       let detail = "";
       try {
         const errJson = await response.json();

@@ -422,7 +422,9 @@ def test_postgresql_connector_delegates_to_pr1_introspector_read_only() -> None:
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(
             "app.services.onboarding.connectors.scanner.PostgresIntrospector.introspect",
-            lambda _self, _settings: fake_discovered,
+            # sample_categorical_values (فهرس القيم الفئوية — ADR-010) يمرر
+            # هنا أيضاً؛ المحاكي يتجاهله ويعيد الكتالوج الجاهز نفسه.
+            lambda _self, _settings, **_kwargs: fake_discovered,
         )
         items = scan_source_metadata(
             {

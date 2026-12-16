@@ -98,11 +98,17 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# [3] المشاهد الثلاثة تعيد بياناتاً
+# [3] المشاهد المعتمدة الخمسة تعيد بياناتاً
 # ---------------------------------------------------------------------------
 echo ""
-echo "── [3/6] فحص المشاهد ──"
-VIEWS=(v_student_profile v_fees_summary v_program_stats)
+echo "── [3/6] فحص المشاهد المعتمدة (03 + 04) ──"
+VIEWS=(
+    v_student_profile
+    v_fees_summary
+    v_program_stats
+    v_student_financial_status
+    v_program_financial_summary
+)
 for view in "${VIEWS[@]}"; do
     view_count="$(admin_psql -tAc "SELECT COUNT(*) FROM ${view}")" || {
         echo "❌ فشل الاستعلام من المشهد ${view}"

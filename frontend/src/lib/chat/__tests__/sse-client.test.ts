@@ -1,6 +1,16 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { parseSseFrame, consumeSseStream, streamChat, getApiBaseUrl } from "../sse-client";
 import type { MetaPayload, AgentEndPayload, FinalPayload, ErrorPayload } from "@/types";
+
+// المحادثة محمية (ADR-009): عميل البث يرفق التوكن — المحاكاة قابلة للتحكم لكل اختبار
+const tokenMock = vi.fn((): string | null => "test-token");
+vi.mock("@/lib/auth-token", () => ({
+  getStoredToken: (): string | null => tokenMock(),
+}));
+
+beforeEach(() => {
+  tokenMock.mockReturnValue("test-token");
+});
 
 describe("SSE Client - Frame Parser & Stream Consumer", () => {
   it("1. يحفظ تحليل حدث meta بدقة", () => {
@@ -190,5 +200,49 @@ describe("SSE Client - Frame Parser & Stream Consumer", () => {
         message: expect.stringContaining("حرفان"),
       })
     );
+  });
+
+  it("13. يرفض المحادثة بلا توكن برسالة دخول واضحة (ADR-009)", async () => {
+    tokenMock.mockReturnValue(null);
+    const onError = vi.fn();
+    await streamChat({ question: "سؤال للتجربة" }, { onError });
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "identity_required",
+        message: expect.stringContaining("الدخول"),
+      })
+    );
+  });
+
+  it("14. يترجم رفض الخادم 401 إلى رسالة انتهاء الجلسة", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({}),
+      text: async () => "",
+    });
+    const onError = vi.fn();
+    await streamChat({ question: "سؤال للتجربة" }, { onError });
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "identity_required" })
+    );
+    global.fetch = originalFetch;
+  });
+
+  it("15. يترجم رفض الخادم 429 إلى رسالة كثافة الطلبات", async () => {
+    const originalFetch = global.fetch;
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({}),
+      text: async () => "",
+    });
+    const onError = vi.fn();
+    await streamChat({ question: "سؤال للتجربة" }, { onError });
+    expect(onError).toHaveBeenCalledWith(
+      expect.objectContaining({ code: "rate_limited" })
+    );
+    global.fetch = originalFetch;
   });
 });

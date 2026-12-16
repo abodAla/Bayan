@@ -108,12 +108,18 @@ _CATALOG_V1: tuple[CatalogEntry, ...] = (
 
 def _semantic_v2_entries(
     allowed_views: list[str] | None,
+    *,
+    tenant_id: str | None = None,
 ) -> list[CatalogEntry] | None:
     """قراءة مشاهد Catalog v2 من فهرس pgvector — أو ``None`` للارتداد الآمن إلى v1.
 
     الاستيراد مؤجَّل عمدًا (داخل الدالة) لتفادي دورة استيراد مع طبقة التهيئة
     التي تستورد أنواع هذا العقد، ولإبقاء تحميل psycopg/pgvector بعيدًا عن
     استيراد الوحدة — ``get_catalog`` تبقى خفيفة في CI بلا قاعدة بيانات.
+
+    ``tenant_id`` (إغلاق النفق — ADR-009): كتالوج المستأجر نفسه الذي فعّل
+    التهيئة، بدل المستأجر العام الواحد في الإعدادات. غيابه يحافظ على السلوك
+    التاريخي (``CATALOG_TENANT_ID``).
     """
     try:
         from app.services.onboarding.catalog import (
@@ -123,10 +129,11 @@ def _semantic_v2_entries(
         from app.services.onboarding.indexing import PgVectorSemanticRepository
 
         settings = get_settings()
+        effective_tenant = str(tenant_id or "").strip() or settings.catalog_tenant_id
         provider = SemanticCatalogV2Provider(
             repository=PgVectorSemanticRepository(),
             options=CatalogBuildOptions(
-                tenant_id=settings.catalog_tenant_id,
+                tenant_id=effective_tenant,
             ),
         )
         return provider.get_catalog(allowed_views=allowed_views)
@@ -138,26 +145,44 @@ def _semantic_v2_entries(
         return None
 
 
-def get_catalog(allowed_views: list[str] | None = None) -> list[CatalogEntry]:
+def get_catalog(
+    allowed_views: list[str] | None = None,
+    *,
+    tenant_id: str | None = None,
+) -> list[CatalogEntry]:
     """إرجاع مشاهد الكتالوج الجاهزة للاستعلام الآمن.
 
-    المعامل:
+    المعاملات:
         allowed_views: قصر النتيجة على هذه المشاهد حصرًا (فتحة الأدوار RBAC —
-                       موضعها جاهز في التوقيع وتفعيلها لاحقًا مع نظام الأدوار).
+                       تفعيلها مع نظام الأدوار عبر عضوية المستخدم).
                        None يعني كل المشاهد المعتمدة.
+        tenant_id: كتالوج هذا المستأجر تحديدًا (إغلاق النفق — ADR-009)؛
+                   يُستخدم في مساري semantic_v2 وauto، ويحل محل
+                   ``CATALOG_TENANT_ID`` العام عند تمريره.
 
     الضمانات (مجمدة):
         - الترتيب ثابت دائمًا (نفس ترتيب القاعدة أعلاه).
         - استدعاء بلا معامل يعيد كل المشاهد المعتمدة.
         - الأسماء غير المعروفة تُتجاهل بصمت (فلترة لا خطأ).
 
-    المصدر (إغلاق #7 — التبديل إعداد لا كود):
-        ``CATALOG_SOURCE=semantic_v2`` يقرأ المشاهد من فهرس التهيئة الذكية
-        (ADR-006)؛ وأي فشل اتصال يرتد آمنًا إلى v1 الثابتة أدناه بلا كسر.
+    المصدر (إغلاق #7 + ADR-009 — التبديل إعداد لا كود):
+        - ``CATALOG_SOURCE=static_v1``: القائمة الثابتة حصرًا.
+        - ``CATALOG_SOURCE=semantic_v2``: فهرس التهيئة الذكية للمستأجر؛
+          وأي فشل اتصال يرتد آمنًا إلى v1 الثابتة أدناه بلا كسر.
+        - ``CATALOG_SOURCE=auto`` (الافتراضي — إغلاق النفق): لكل مستأجر
+          كتالوجه الدلالي إن كان له فهرس مفعّل، وإلا المشاهد الثابتة v1 —
+          فلا يحتاج مسؤول نشر لتعديل متغير بيئة بعد كل تهيئة مؤسسة.
     """
-    if str(get_settings().catalog_source).strip().lower() == "semantic_v2":
-        entries = _semantic_v2_entries(allowed_views)
-        if entries is not None:
+    source = str(get_settings().catalog_source).strip().lower()
+    if source in ("semantic_v2", "auto"):
+        entries = _semantic_v2_entries(allowed_views, tenant_id=tenant_id)
+        if source == "semantic_v2":
+            # الوضع الصريح: فشل القراءة فقط هو ما يُرتد معه إلى v1
+            if entries is not None:
+                return entries
+        elif entries:
+            # الوضع التلقائي: مستأجر بفهرس مفعّل ← كتالوجه الدلالي؛
+            # لا فهرس (قائمة فارغة) أو فشل قراءة ← v1 الثابتة
             return entries
     if allowed_views is None:
         return list(_CATALOG_V1)

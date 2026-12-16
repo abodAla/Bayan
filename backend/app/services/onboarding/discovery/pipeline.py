@@ -33,8 +33,13 @@ class DiscoveryPipeline:
         settings: PostgresConnectionSettings,
         *,
         always_schema_qualify: bool = True,
+        sample_categorical_values: bool = True,
     ) -> DiscoveryReport:
-        raw_objects = self.introspector.introspect(settings)
+        """استبطان (مع عيّنة القيم الفئوية افتراضاً — توصية الفصل السادس) ← تطبيع ← وصف ← تقرير."""
+        raw_objects = self.introspector.introspect(
+            settings,
+            sample_categorical_values=sample_categorical_values,
+        )
         default_schema = (
             settings.schemas[0] if settings.schemas and settings.schemas[0] != "*" else "public"
         )

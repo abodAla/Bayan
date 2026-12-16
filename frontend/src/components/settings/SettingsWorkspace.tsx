@@ -187,6 +187,11 @@ export function SettingsWorkspace({ variant }: { variant: SettingsVariant }) {
           hidden={section !== "general"}
           className="space-y-6"
         >
+        {!isPlatform && <nav aria-label="أدوات إدارة المؤسسة" className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-bold text-[#0A2342]">إدارة المؤسسة</h2>
+          <Link className="font-semibold text-[#00636D] underline" href="/settings/members">إدارة الموظفين</Link>
+          <Link className="font-semibold text-[#00636D] underline" href="/settings/audit">سجل التدقيق</Link>
+        </nav>}
         {/* شريط حالة النظام الحية من خدمة التهيئة */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
           <div className="rounded-xl border border-[#E2E8F0] bg-white p-3.5 shadow-sm">

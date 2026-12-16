@@ -6,8 +6,10 @@
  */
 
 import { getApiBaseUrl } from "@/lib/chat/sse-client";
+import { getStoredToken, TOKEN_KEY } from "@/lib/auth-token";
 
-const TOKEN_KEY = "bayan.auth.token";
+export { getStoredToken };
+
 const USER_KEY = "bayan.auth.user";
 
 export interface AuthPrincipal {
@@ -30,11 +32,6 @@ export interface LoginResponse {
     roles: string[];
   };
   principal: AuthPrincipal;
-}
-
-export function getStoredToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.localStorage.getItem(TOKEN_KEY);
 }
 
 export function getStoredUser(): LoginResponse["user"] | null {

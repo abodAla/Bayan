@@ -109,6 +109,7 @@ jobs:
           python database/university_demo/02_seed.py \
             --dsn postgresql://odoo:odoo@localhost:5433/university
           PGPASSWORD=odoo psql -X -v ON_ERROR_STOP=1 -h localhost -p 5433 -U odoo -d university -f database/university_demo/03_views_and_reader.sql
+          PGPASSWORD=odoo psql -X -v ON_ERROR_STOP=1 -h localhost -p 5433 -U odoo -d university -f database/university_demo/04_views.sql
 
       - name: تحقق القاعدة الشامل (بما فيها الاختبارات السالبة)
         working-directory: .

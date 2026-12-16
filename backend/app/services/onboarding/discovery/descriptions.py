@@ -312,6 +312,11 @@ class DeterministicArabicDescriber:
             description_source=description_source,
             fingerprint=str(column.get("fingerprint") or ""),
             structural_fingerprint=str(column.get("structural_fingerprint") or ""),
+            categorical_values=tuple(
+                str(value)
+                for value in (column.get("categorical_values") or [])
+                if str(value).strip()
+            ),
         )
 
     def build_declared_relationships(

@@ -11,12 +11,20 @@
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
-from app.services.onboarding.governance.identity import Principal
+from app.services.onboarding.governance.identity import AuthorizationError, Principal
 
 from . import passwords
-from .repository import AuthRepository, PostgresAuthRepository
+from .repository import AuthRepository, PostgresAuthRepository, SessionBindingError
+from .tenant_scope import TenantContext
+
+if TYPE_CHECKING:
+    from app.services.audit.service import AuditService
+
+    from .members import MemberService
+    from .security.grants import RestrictedGrantStore
+    from .security.maintenance import SourceMaintenance
 
 ONBOARDING_PERMISSIONS = (
     "onboarding.admin",
@@ -39,24 +47,49 @@ class AuthenticationError(Exception):
 
 
 def resolve_permissions(roles: list[str]) -> frozenset[str]:
-    """صلاحيات الأدوار الفعالة — اتحاد صلاحيات كل دور معترف به."""
-    granted: set[str] = set()
+    """صلاحيات الأدوار الفعالة — اتحاد صلاحيات التهيئة والأدوار المؤسسية."""
+    from app.services.auth.roles import resolve_role_permissions  # كسر دورة استيراد
+
+    granted: set[str] = set(resolve_role_permissions(roles))
     for role in roles or []:
         granted.update(ROLE_PERMISSIONS.get(str(role), frozenset()))
     return frozenset(granted)
 
 
 def build_principal(session: dict[str, Any]) -> Principal:
-    """هوية Principal حقيقية من سجل جلسة محقّق — عقد governance حرفياً."""
-    return Principal(
-        user_id=str(session["user_id"]),
-        tenant_id=str(session["tenant_id"]),
-        roles=frozenset(str(r) for r in session.get("roles") or []),
-        permissions=resolve_permissions(list(session.get("roles") or [])),
-        membership_id=str(session.get("membership_id") or ""),
-        session_id=str(session["session_id"]),
+    """Build identity only from a validated, unambiguous session record."""
+    from app.services.auth.roles import ROLE_DEFINITIONS
+
+    for key in ("user_id", "tenant_id", "membership_id", "session_id"):
+        value = session.get(key)
+        if not isinstance(value, str) or not value or value != value.strip():
+            raise SessionBindingError("Incomplete session identity")
+    roles = session.get("roles")
+    views = session.get("allowed_views", [])
+    known_roles = set(ROLE_DEFINITIONS) | set(ROLE_PERMISSIONS)
+    if not isinstance(roles, (list, tuple)) or not roles or any(
+        not isinstance(role, str) or role not in known_roles for role in roles
+    ):
+        raise SessionBindingError("Invalid membership roles")
+    if not isinstance(views, (list, tuple)) or any(
+        not isinstance(view, str) or not view.strip() for view in views
+    ):
+        raise SessionBindingError("Invalid membership views")
+    principal = Principal(
+        user_id=session["user_id"],
+        tenant_id=session["tenant_id"],
+        roles=frozenset(roles),
+        permissions=resolve_permissions(list(roles)),
+        membership_id=session["membership_id"],
+        session_id=session["session_id"],
         display_name=str(session.get("display_name") or ""),
+        allowed_views=tuple(view.strip() for view in views),
     )
+    try:
+        TenantContext.from_principal(principal)
+    except AuthorizationError as exc:
+        raise SessionBindingError("Invalid identity scope") from exc
+    return principal
 
 
 class AuthService:
@@ -71,6 +104,29 @@ class AuthService:
         self._repository = repository
         self._ttl = max(5, int(session_ttl_minutes))
 
+    def source_maintenance(self, *, resolver=None) -> SourceMaintenance:
+        from .security.maintenance import SourceMaintenance
+
+        if resolver is None:
+            return SourceMaintenance(self._repository)
+        return SourceMaintenance(self._repository, resolver)
+
+    def audit_service(self) -> AuditService:
+        from app.services.audit.service import AuditService
+
+        return AuditService(self._repository)
+
+    def restricted_grants(self) -> RestrictedGrantStore:
+        from .security.grants import RestrictedGrantStore
+
+        return RestrictedGrantStore(self._repository)
+
+    def member_service(self) -> MemberService:
+        """Use the same authenticated repository, never a separate global data source."""
+        from .members import MemberService
+
+        return MemberService(self._repository)
+
     # ------------------------------------------------------------------ الدخول
 
     def login(self, *, email: str, password: str) -> dict[str, Any]:
@@ -79,27 +135,40 @@ class AuthService:
             raise AuthenticationError()
         user = self._repository.find_user_by_email(email.strip())
         stored_hash = str(user.get("password_hash") or "") if user else ""
-        if not user or not user.get("is_active") or not stored_hash:
+        if (
+            not user or user.get("is_active") is not True or not stored_hash
+            or not user.get("membership_id") or not user.get("tenant_id")
+        ):
             # تجزئة زائفة تحافظ على ثبات زمن الرد حين لا يوجد المستخدم
             passwords.verify_password(password, "pbkdf2_sha256$1$AAAA$AAAA")
             raise AuthenticationError()
         if not passwords.verify_password(password, stored_hash):
             raise AuthenticationError()
-        session = self._repository.create_session(
-            user_id=user["user_id"],
-            tenant_id=user["tenant_id"],
-            ttl_minutes=self._ttl,
-        )
-        principal = build_principal(
-            {
-                **session,
-                "user_id": user["user_id"],
-                "tenant_id": user["tenant_id"],
-                "roles": user.get("roles") or [],
-                "membership_id": user.get("membership_id") or "",
-                "display_name": user.get("display_name") or "",
-            }
-        )
+        try:
+            session = self._repository.create_session(
+                user_id=user["user_id"],
+                tenant_id=user["tenant_id"],
+                ttl_minutes=self._ttl,
+                membership_id=user["membership_id"],
+            )
+        except SessionBindingError as exc:
+            raise AuthenticationError() from exc
+        # Do not return stale roles or a token for an invalidated membership.
+        verified = self._repository.find_valid_session(session["token"])
+        try:
+            if verified is None:
+                raise SessionBindingError("Session no longer valid")
+            principal = build_principal(verified)
+            if (
+                principal.user_id != user["user_id"]
+                or principal.tenant_id != user["tenant_id"]
+                or principal.membership_id != user["membership_id"]
+                or principal.session_id != session["session_id"]
+            ):
+                raise SessionBindingError("Session scope changed")
+        except SessionBindingError as exc:
+            self._repository.revoke_session(session["token"])
+            raise AuthenticationError() from exc
         return {
             "token": session["token"],
             "token_type": "bearer",
@@ -110,29 +179,34 @@ class AuthService:
                 "email": user["email"],
                 "display_name": user.get("display_name") or "",
                 "tenant_id": user["tenant_id"],
-                "roles": list(user.get("roles") or []),
+                "roles": sorted(principal.roles),
             },
         }
 
     def validate_token(self, token: str) -> Optional[Principal]:
         """هوية الجلسة أو None — المرجع الموحد للـ middleware والنقاط المحمية."""
-        clean = (token or "").strip()
+        if not isinstance(token, str):
+            return None
+        clean = token.strip()
         if not clean:
             return None
         session = self._repository.find_valid_session(clean)
         if session is None:
             return None
-        if not session.get("membership_id"):
-            # عضوية ناقصة = هوية ناقصة — الفشل المغلق يرفضها (عقد 401 الحالي)
+        try:
+            principal = build_principal(session)
+        except SessionBindingError:
             return None
-        self._repository.touch_session(session["session_id"])
-        return build_principal(session)
+        self._repository.touch_session(principal.session_id)
+        return principal
 
     # ------------------------------------------------------------- إدارة الجلسة
 
     def logout(self, token: str) -> bool:
         """إبطال الجلسة فوراً — إمكانية الإبطال هي ميزة الجلسات على JWT."""
-        return self._repository.revoke_session((token or "").strip())
+        if not isinstance(token, str):
+            return False
+        return self._repository.revoke_session(token.strip())
 
     def change_password(
         self, *, principal: Principal, current_password: str, new_password: str

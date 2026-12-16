@@ -140,9 +140,12 @@ def test_llm_routing_prompt_includes_conversation_history(monkeypatch):
     assert "المستخدم" in captured["prompt"]
 
 
-def test_chat_endpoint_accepts_history_and_answers_directly():
-    """عقد /api/v1/chat: history اختياري والسؤال العام يجاب مباشرة في الاستجابة."""
-    client = TestClient(app)
+def test_chat_endpoint_accepts_history_and_answers_directly(client):
+    """عقد /api/v1/chat: history اختياري والسؤال العام يجاب مباشرة في الاستجابة.
+
+    المحادثة محمية (ADR-009): عميل الاختبار المصادق من conftest — بلا هوية
+    يرفض الخادم بـ 401 (يغطيه test_chat_protection).
+    """
     response = client.post(
         "/api/v1/chat",
         json={

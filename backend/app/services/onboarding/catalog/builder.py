@@ -5,6 +5,12 @@ from __future__ import annotations
 from typing import Any, Mapping, Sequence
 
 from app.agents.sql_catalog import CatalogColumn, CatalogEntry
+
+# فهرس القيم الفئوية (توصية الفصل السادس): حدود الضم إلى برومبت SQL.
+from app.services.onboarding.discovery.categorical import (
+    CATEGORICAL_CONCEPT_VALUES,
+    CATEGORICAL_PROMPT_VALUES,
+)
 from app.services.onboarding.indexing.models import SemanticEntry
 
 LEGACY_VIEW_ORDER = (
@@ -42,6 +48,7 @@ def semantic_entry_to_catalog_entry(
     raw_columns: Sequence[Mapping[str, Any]] = payload.get("columns") or ()
     seen_cols: set[str] = set()
     catalog_columns: list[CatalogColumn] = []
+    categorical_concepts: list[str] = []
     for col in raw_columns:
         col_name = str(col.get("name") or "").strip()
         if not col_name or col_name in seen_cols:
@@ -52,6 +59,16 @@ def semantic_entry_to_catalog_entry(
             col.get("ar_type"),
         )
         col_desc = str(col.get("description_ar") or col.get("label_ar") or col_name).strip()
+        # فهرس القيم الفئوية: القيم الفعلية في وصف العمود داخل برومبت SQL —
+        # يجعل النموذج يكتب «WHERE city = 'تعز'» بدل تخمين قيمة غير موجودة.
+        col_values = [
+            str(v).strip()
+            for v in (col.get("categorical_values") or [])
+            if str(v).strip()
+        ][:CATEGORICAL_PROMPT_VALUES]
+        if col_values:
+            col_desc = f"{col_desc} — قيم معروفة: {'، '.join(col_values)}"
+            categorical_concepts.extend(col_values[:CATEGORICAL_CONCEPT_VALUES])
         catalog_columns.append(
             CatalogColumn(
                 name=col_name,
@@ -70,6 +87,9 @@ def semantic_entry_to_catalog_entry(
             *(entry.synonyms or ()),
             entry.label_ar,
             entry.technical_name,
+            # قيم الأعمدة الفئوية — سقف كلي 60 قيمة حتى لا تتضخم قائمة
+            # المفاهيم (تُستخدم في ترشيح المشاهد فقط — احتواء نصي رخيص).
+            *categorical_concepts[:60],
         )
         if str(c).strip()
     )

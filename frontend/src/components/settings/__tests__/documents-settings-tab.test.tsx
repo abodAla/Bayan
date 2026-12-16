@@ -3,7 +3,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocumentsOperationLock, DocumentsSettingsView } from "../DocumentsSettingsTab";
 import {
-  DOCX_CONTENT_TYPE, MAX_DOCUMENT_BYTES, deleteDocument, listDocuments, uploadDocument,
+  DOCX_CONTENT_TYPE, MAX_DOCUMENT_BYTES, PDF_CONTENT_TYPE, deleteDocument, listDocuments, uploadDocument,
   validateDocumentId, validateUploadFile,
 } from "@/lib/documents-api";
 
@@ -51,8 +51,16 @@ describe("documents-api — الرفع الحقيقي", () => {
     await uploadDocument(new File([new Uint8Array([80, 75])], "لائحة.docx", { type: DOCX_CONTENT_TYPE }));
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({ Authorization: "Bearer test-token", "Content-Type": DOCX_CONTENT_TYPE });
   });
-  it("يرفض PDF والملف الكبير والاسم غير الصالح قبل الشبكة", () => {
-    expect(() => validateUploadFile(new File(["x"], "ملف.pdf"))).toThrow("TXT أو DOCX");
+  it("يدعم PDF النصي ويرفض الامتدادات غير المدعومة والملف الكبير والاسم غير الصالح قبل الشبكة", async () => {
+    installSession();
+    const fetchMock = vi.fn().mockResolvedValue(response(201, summary));
+    vi.stubGlobal("fetch", fetchMock);
+    await uploadDocument(new File(["%PDF-1.4"], "لائحة.pdf", { type: PDF_CONTENT_TYPE }));
+    expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual({
+      Authorization: "Bearer test-token",
+      "Content-Type": PDF_CONTENT_TYPE,
+    });
+    expect(() => validateUploadFile(new File(["x"], "ملف.exe"))).toThrow("TXT أو DOCX أو PDF");
     expect(() => validateUploadFile(new File([new Uint8Array(MAX_DOCUMENT_BYTES + 1)], "كبير.txt"))).toThrow("2 ميجابايت");
     expect(() => validateUploadFile(new File(["x"], "../secret.txt"))).toThrow("اسم الملف");
   });
